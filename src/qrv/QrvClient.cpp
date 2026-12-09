@@ -97,6 +97,10 @@ void QrvClient::persist() {
   settings.setValue(kBoundCall, boundCall_);
 }
 
+void QrvClient::showError() {
+  setError(!stateError_.isEmpty() ? stateError_ : postError_);
+}
+
 void QrvClient::setError(const QString& error) {
   if (lastError_ == error)
     return;
@@ -220,11 +224,22 @@ void QrvClient::reconsider() {
       onAir_ = false;
       emit onAirChanged();
     }
-    if (optIn_ && radioConnected_ && modeToken_.isEmpty() && !qrv::normalizeCall(stationCall_).isEmpty())
-      setError(QStringLiteral("QRV has no token for this mode."));
-    else if (!optIn_)
-      setError(QString());
+    if (!optIn_)
+      stateError_.clear();
+    else if (qrv::normalizeCall(stationCall_).isEmpty())
+      stateError_ = QStringLiteral("Set your callsign in Options → User. QRV posts nothing without it.");
+    else if (radioConnected_ && modeToken_.isEmpty())
+      stateError_ = QStringLiteral("QRV has no token for this mode.");
+    else
+      stateError_.clear();
+    if (!optIn_)
+      postError_.clear();
+    showError();
     return;
+  }
+  if (!stateError_.isEmpty()) {
+    stateError_.clear();
+    showError();
   }
   if (!heartbeatTimer_->isActive())
     heartbeatTimer_->start();
@@ -352,10 +367,10 @@ void QrvClient::onReplyFinished(QNetworkReply* reply, const QString& kind) {
       parsed.error = QStringLiteral("QRV unavailable");
     else if (!parsed.ok && parsed.error.isEmpty())
       parsed.error = QStringLiteral("QRV unavailable");
-    if (parsed.ok)
-      setError(postError_);
+    if (parsed.ok || (!stateError_.isEmpty() || !postError_.isEmpty()))
+      showError();
     else if (!parsed.error.isEmpty())
-      setError(postError_.isEmpty() ? parsed.error : postError_);
+      setError(parsed.error);
     roster_ = parsed;
     emit rosterChanged();
     return;
@@ -375,7 +390,7 @@ void QrvClient::onReplyFinished(QNetworkReply* reply, const QString& kind) {
         persist();
       }
       postError_.clear();
-      setError(QString());
+      showError();
       if (qrtAfterFlight_ || !canPublish()) {
         qrtAfterFlight_ = false;
         postQrt(false, 0);
@@ -407,7 +422,7 @@ void QrvClient::onReplyFinished(QNetworkReply* reply, const QString& kind) {
       } else {
         postError_ = parsed.error.isEmpty() ? QStringLiteral("QRV unavailable") : parsed.error;
       }
-      setError(postError_);
+      showError();
     }
     return;
   }

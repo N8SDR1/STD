@@ -49,6 +49,7 @@ private:
   void load();
   void persist();
   void setError(const QString& error);
+  void showError();  // stateError_ first, then postError_
   void reconsider();
   bool canPublish() const;
   void maybeHeartbeat(bool force);
@@ -78,7 +79,8 @@ private:
   QString boundCall_;
   QString stationCall_;
   QString lastError_;
-  QString postError_;  // last heartbeat failure; a roster refresh must not hide it
+  QString postError_;   // last heartbeat failure; a roster refresh must not hide it
+  QString stateError_;  // why QRV cannot post right now, such as no callsign
   QString modeToken_;
   QString lastBand_;
   QString lastModeSent_;

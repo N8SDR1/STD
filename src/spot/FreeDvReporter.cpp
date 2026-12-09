@@ -148,6 +148,13 @@ void FreeDvReporter::open() {
     socket_ = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     connect(socket_, &QWebSocket::connected, this, [this] {
       watchdog_->start(pingMs_);
+      // Start a fresh list on each connection. The server sends everyone
+      // already on the air in bulk_update packets before connection_successful,
+      // so the list must not be cleared there.
+      if (!stations_.isEmpty()) {
+        stations_.clear();
+        emit stationsChanged();
+      }
     });
     connect(socket_, &QWebSocket::textMessageReceived, this, &FreeDvReporter::onText);
     connect(socket_, &QWebSocket::disconnected, this, [this] {
@@ -240,9 +247,6 @@ void FreeDvReporter::applyEvent(const QString& name, const QJsonValue& arg, bool
     if (!ready_) {
       ready_ = true;
       retryMs_ = 5000;
-      stations_.clear();
-      if (dirty)
-        *dirty = true;
       sendState();
       emit status(QStringLiteral("FreeDV Reporter connected as %1. This does not key. START was not sent.")
                       .arg(call_));

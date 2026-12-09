@@ -3,7 +3,7 @@
  *
  * cdecl wrapper around freedv/rade_c so MSVC can LoadLibrary it.
  * The only source is https://github.com/freedv/rade_c at
- * c8a3dc156045cae2cd251e1a4be0c304c9ddf2f9
+ * 79e3374f1cebd8bbccf037243c7f6d83b1ebac14
  *
  * Speech in is 16 kHz float and speech out is 48 kHz float, about [-1, 1].
  * TX runs RNNoise on the mic and RX runs the Opus bandwidth expander, as

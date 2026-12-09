@@ -6,7 +6,7 @@
 #include <QString>
 
 // Loads std_rade.dll (cdecl) from the executable directory. The DLL is
-// built from freedv/rade_c c8a3dc156045cae2cd251e1a4be0c304c9ddf2f9.
+// built from freedv/rade_c 79e3374f1cebd8bbccf037243c7f6d83b1ebac14.
 // Speech goes in at 16 kHz and comes out at 48 kHz, float. Modem samples
 // are 8 kHz real, nominal 1.
 class RadeLink {

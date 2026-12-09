@@ -450,6 +450,7 @@ private:
   class FreeDvReporter* freedvReporter_ = nullptr;
   qint64 freedvReporterMs_ = 0;
   qint64 radeSyncReportMs_ = 0;
+  float radeLastSyncSnr_ = 0.0f;  // SNR while last in sync; the end-of-over comes as sync drops
   class QTimer* radeScanTimer_ = nullptr;
   bool radeScanOn_ = false;
   bool radeScanTuning_ = false;

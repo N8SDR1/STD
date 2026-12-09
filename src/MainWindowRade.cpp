@@ -786,6 +786,8 @@ void MainWindow::pushRadeRx(const float* samples, int count, int rate) {
       speechN = 0;
   }
   const bool sync = rade_.sync() != 0;
+  if (sync)
+    radeLastSyncSnr_ = rade_.snr();
   QString heardCall;
   const int heardSeq = rade_.heard(&heardCall);
   if (heardSeq != radeHeardSeq_) {
@@ -798,7 +800,7 @@ void MainWindow::pushRadeRx(const float* samples, int count, int rate) {
                       .arg(heardCall, utc));
       if (freedvReporter_)
         freedvReporter_->reportReceive(heardCall, freedvReporterModeName(radeV2(profile_->digitalMode())),
-                                       int(std::lround(rade_.snr())));
+                                       int(std::lround(sync ? rade_.snr() : radeLastSyncSnr_)));
       radeSyncReportMs_ = now;
     }
   }

@@ -40,6 +40,7 @@
 #include "rade/RadeLink.h"
 #include "rade/RadeScreen.h"
 #include "wspr/WsprModem.h"
+#include "qrv/QrvClient.h"
 #include "qrv/QrvProtocol.h"
 #include "spot/FreeDvReporter.h"
 #include "spot/PskReporter.h"
@@ -1243,6 +1244,11 @@ int shellReady(MainWindow& window) {
           QStringLiteral("bulk_update"), QJsonDocument(bulk).toJson(QJsonDocument::Compact)));
       if (reporter.stations().size() != 1 || reporter.stations().at(0).freqHz != 14236000)
         return fail("FreeDV Reporter bulk update missed a frequency");
+      // The server sends the stations already on the air before
+      // connection_successful; that event must not wipe them.
+      reporter.ingestPacket(freedvReporterEvent(QStringLiteral("connection_successful"), QByteArray()));
+      if (reporter.stations().size() != 1 || reporter.stations().at(0).freqHz != 14236000)
+        return fail("FreeDV Reporter dropped the stations sent before connection_successful");
       qint64 askedHz = 0;
       QObject::connect(&reporter, &FreeDvReporter::qsyAsked, &reporter,
                        [&askedHz](const QString&, qint64 hz, const QString&) { askedHz = hz; });
@@ -1354,8 +1360,9 @@ int shellReady(MainWindow& window) {
         const QColor txColor = table->item(txRow, 0)->background().color();
         const QColor rxColor = table->item(rxRow, 0)->background().color();
         const QColor oldColor = table->item(oldRow, 0)->background().color();
-        if (txColor != QColor(QStringLiteral("#3d2226")) || rxColor != QColor(QStringLiteral("#1e4036")) ||
-            oldColor == QColor(QStringLiteral("#1e4036")) || oldColor == QColor(QStringLiteral("#3d2226")))
+        if (txColor != QColor(QStringLiteral("#8a2632")) || rxColor != QColor(QStringLiteral("#1e4036")) ||
+            oldColor == QColor(QStringLiteral("#1e4036")) || oldColor == QColor(QStringLiteral("#8a2632")) ||
+            !table->item(txRow, 0)->font().bold() || table->item(rxRow, 0)->font().bold())
           return fail("RADE reporter row colors are wrong");
         QSettings scopeStore;
         const bool hadScope = scopeStore.contains(QStringLiteral("rade/reporterScope"));
@@ -3541,7 +3548,18 @@ int shellReady(MainWindow& window) {
         rstOut->setText(QStringLiteral("595"));
         if (auto* grid = window.findChild<QLineEdit*>(QStringLiteral("sstvTxGrid")))
           grid->setText(QStringLiteral("fn31"));
+        // The saved Send as mode can be anything (Match RX follows pictures),
+        // so pick Martin M1 for this record and put the old one back after.
+        auto* sendAs = window.findChild<QComboBox*>(QStringLiteral("sstvTxMode"));
+        const int keepMode = sendAs ? sendAs->currentIndex() : -1;
+        if (sendAs) {
+          const int martin = sendAs->findData(QStringLiteral("Martin M1"));
+          if (martin >= 0)
+            sendAs->setCurrentIndex(martin);
+        }
         logBtn->click();
+        if (sendAs && keepMode >= 0)
+          sendAs->setCurrentIndex(keepMode);
         const QString rec = window.sstvLastRecord();
         if (!rec.contains(QLatin1String("<CALL:4>W1AW")) || !rec.contains(QLatin1String("<MODE:4>SSTV")) ||
             !rec.contains(QLatin1String("<RST_SENT:3>595")) || !rec.contains(QLatin1String("<RST_RCVD:3>575")) ||
@@ -5155,6 +5173,27 @@ int shellReady(MainWindow& window) {
       qrv::bandForHz(50100000) != QLatin1String("6m") || qrv::bandForHz(1000000) != QLatin1String("GEN") ||
       !qrv::bandForHz(0).isEmpty())
     return fail("QRV band is wrong");
+  {
+    // QRV on with no callsign must say so, not "waiting".
+    QSettings keep;
+    const QVariant hadOptIn = keep.value(QStringLiteral("qrv/optIn"));
+    {
+      QrvClient client;
+      client.setOptIn(true);
+      client.setRadioConnected(true);
+      client.setStationCall(QString());
+      client.setActivity(7074000, QStringLiteral("FT8"));
+      const bool named = client.lastError().contains(QStringLiteral("Options → User"));
+      client.setStationCall(QStringLiteral("N8SDR"));
+      const bool cleared = client.lastError().isEmpty();
+      if (hadOptIn.isValid())
+        keep.setValue(QStringLiteral("qrv/optIn"), hadOptIn);
+      else
+        keep.remove(QStringLiteral("qrv/optIn"));
+      if (!named || !cleared)
+        return fail("QRV does not say the callsign is missing");
+    }
+  }
   {
     qrv::HeartbeatRequest beat;
     beat.call = QStringLiteral("N8SDR");
