@@ -88,8 +88,9 @@ void paintReporterRow(QTableWidget* table, int row) {
   QColor background;
   QColor foreground;
   if (tx) {
-    background = QColor(QStringLiteral("#3d2226"));
-    foreground = QColor(QStringLiteral("#e8eef4"));
+    // A clear red, so an on-air station stands out from the green receive flashes.
+    background = QColor(QStringLiteral("#8a2632"));
+    foreground = QColor(QStringLiteral("#ffffff"));
   } else if (rx) {
     background = QColor(QStringLiteral("#1e4036"));
     foreground = QColor(QStringLiteral("#e8eef4"));
@@ -98,6 +99,9 @@ void paintReporterRow(QTableWidget* table, int row) {
     auto* item = table->item(row, col);
     if (!item)
       continue;
+    QFont font = item->font();
+    font.setBold(tx);
+    item->setFont(font);
     if (!background.isValid()) {
       item->setBackground(QBrush());
       item->setForeground(QBrush());
@@ -445,7 +449,7 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   reporterScope_->addItem(QStringLiteral("This band"), QStringLiteral("band"));
   reporterScope_->setToolTip(QStringLiteral(
       "All lists every station. This band keeps only the band the dial is on. "
-      "A transmitting row gets a soft red tint. A receiving row gets a soft green tint for about 10 seconds. "
+      "A transmitting row is red, in bold. A receiving row gets a soft green tint for about 10 seconds. "
       "This does not key. START is never sent."));
   requestQsy_ = new QPushButton(QStringLiteral("Request QSY"), reporter);
   requestQsy_->setObjectName(QStringLiteral("radeRequestQsy"));
@@ -533,7 +537,7 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   reporterTable_->verticalHeader()->setVisible(false);
   reporterTable_->setMinimumHeight(140);
   reporterTable_->setToolTip(QStringLiteral(
-      "Stations on FreeDV Reporter. A transmitting row gets a soft red tint. "
+      "Stations on FreeDV Reporter. A transmitting row is red, in bold. "
       "A receiving row gets a soft green tint for about 10 seconds. "
       "Double-click tunes to that dial and sets DIGL on 160, 80, and 40. "
       "Right-click mutes QSY requests from that station. This does not key. START is never sent."));
@@ -635,7 +639,7 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   link_->setObjectName(QStringLiteral("radeLink"));
   link_->setToolTip(QStringLiteral(
       "librade, FARGAN, RNNoise and the bandwidth expander. "
-      "freedv/rade_c c8a3dc156045cae2cd251e1a4be0c304c9ddf2f9. "
+      "freedv/rade_c 79e3374f1cebd8bbccf037243c7f6d83b1ebac14. "
       "Speech plays at 48 kHz. The modem is 8 kHz. "
       "Connect sends AUDIO_START:0. TX uses trx with tci. START is never sent."));
   link_->setFont(uiFont());

@@ -8,7 +8,7 @@ Options → Network Configuration → **QRV** is Off until On is selected.
 
 On tells the board this station is QRV. It posts only while On is selected and the radio is connected, about every 25 seconds. Turning it off, disconnecting, or quitting sends QRT.
 
-The callsign is the one in Options → User. There is no second callsign field, and no locator field on this dialog.
+The callsign is the one in Options → User. There is no second callsign field, and no locator field on this dialog. With no callsign in Options → User, nothing is posted and the QRV board window says "Set your callsign in Options → User".
 
 The mode is the Mode menu. FT8 stays FT8. It is not collapsed to DIGU. Q65A is posted as Q65. The Hell family is posted as HELL. Olivia, Contestia, MFSK, DominoEX, Thor, and MT63 are posted as the family name. SSTV is posted as SSTV, whatever the picture mode. RADE, WEFAX-576, and Q65B are not on the board, so those modes post nothing.
 

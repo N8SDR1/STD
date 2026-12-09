@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build std_rade.dll against freedv/rade_c c8a3dc156045cae2cd251e1a4be0c304c9ddf2f9
+# Build std_rade.dll against freedv/rade_c 79e3374f1cebd8bbccf037243c7f6d83b1ebac14
 # and freedv/rnnoise (scripts/build_rnnoise.sh).
 # Usage: build_rade_shim.sh <dest-dir> <std_rade_shim.c>
 set -eu
@@ -9,7 +9,7 @@ SHIM="$(cygpath -u "$2")"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECK="$(cygpath -u "$ROOT/scripts/rade_shim_check.c")"
 RADE="/c/Users/N8SDR/src/rade_c"
-PIN="c8a3dc156045cae2cd251e1a4be0c304c9ddf2f9"
+PIN="79e3374f1cebd8bbccf037243c7f6d83b1ebac14"
 GIT="/c/Program Files/Git/cmd/git.exe"
 if [ ! -x "$GIT" ]; then
   echo "Windows git is missing" >&2

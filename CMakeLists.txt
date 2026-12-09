@@ -7,7 +7,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(STD
-  VERSION 0.1.21
+  VERSION 0.1.22
   DESCRIPTION "STD — Shift, Tone, Decode"
   LANGUAGES CXX)
 
@@ -163,7 +163,7 @@ qt_add_executable(std
   # librade + Opus FARGAN are the cdecl shim std_rade.dll, built by
   # scripts/build_rade_shim.sh. The only source is
   # https://github.com/freedv/rade_c at
-  # c8a3dc156045cae2cd251e1a4be0c304c9ddf2f9 (origin/main, 2026-11-03), with
+  # 79e3374f1cebd8bbccf037243c7f6d83b1ebac14 (the pin FreeDV uses, 2026-11-30), with
   # RNNoise from https://github.com/freedv/rnnoise at
   # 8b12912d0e4a4503ca7d83fd1111f00f7e8298e8 (scripts/build_rnnoise.sh).
   # The weight objects are not compiled into this MSVC target.
