@@ -112,6 +112,8 @@ public:
   void setArmed(bool armed);
   void clear();
   void pushAudio(const float* samples, int count, int sampleRateHz);
+  // nowMs is the UTC time this block arrived. The self-test passes its own.
+  void pushAudioAt(const float* samples, int count, int sampleRateHz, qint64 nowMs);
 
 signals:
   // periodStartMs is the even UTC minute the spot was sent in.
@@ -122,7 +124,9 @@ private:
   bool armed_ = false;
   int rate_ = 48000;
   int decodedPeriod_ = -1;
-  qint64 epochMs_ = 0;
+  double epochMs_ = 0.0;  // UTC time of pending_[0]; a double, so dropped blocks lose no fraction
+  double lateMinMs_ = 0.0;   // least lateness seen in the current check window
+  qint64 lateSamples_ = 0;   // samples in that window
   std::vector<float> pending_;
   QThread* worker_ = nullptr;
   WsprHashTable hash_;
