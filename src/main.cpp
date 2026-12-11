@@ -3933,6 +3933,58 @@ int shellReady(MainWindow& window) {
                 spots.empty() ? 0.0 : spots.front().audioHz, spots.empty() ? 0 : spots.front().snrDb);
       return fail("WSPR did not decode a weak signal");
     }
+    // Long run: the receive clock has to hold for period after period, and
+    // again after a transmit, when no receive audio arrives. A made-up clock
+    // feeds 2048-sample blocks, 42.67 ms each, with up to 30 ms of jitter.
+    {
+      WsprEngine engine;
+      engine.setArmed(true);
+      const qint64 day0 = 1767225600000;  // an even UTC minute
+      const int kPeriods = 8;
+      const int kTxPeriod = 5;  // silent, as while STD transmits
+      const qint64 perPeriod = qint64(48000) * 120;
+      std::vector<float> air(static_cast<size_t>(perPeriod));
+      for (size_t i = 0; i < air.size(); ++i)
+        air[i] = (i < wave.size() ? wave[i] : 0.0f) + gauss(rng) * 0.1f;
+      QStringList got;
+      bool timed = true;
+      QObject::connect(&engine, &WsprEngine::spotDecoded, &engine,
+                       [&](const WsprSpot& spot, qint64 start) {
+                         const int period = int((start - day0) / 120000);
+                         if (spot.message == QLatin1String("K1JT FN20 30"))
+                           got.append(QStringLiteral("%1:%2").arg(period).arg(spot.dtSec, 0, 'f', 1));
+                         if (std::fabs(spot.dtSec) > 0.3)
+                           timed = false;
+                       });
+      int done = 0;
+      QObject::connect(&engine, &WsprEngine::periodDecoded, &engine, [&done](int, qint64) { ++done; });
+      std::vector<float> block(2048);
+      int lastPeriod = 0;
+      for (qint64 at = 0; at + 2048 <= perPeriod * kPeriods; at += 2048) {
+        const int period = int(at / perPeriod);
+        if (period != lastPeriod) {
+          // Let that period's decode finish; real time gives it 2 minutes.
+          QElapsedTimer wait;
+          wait.start();
+          const int want = lastPeriod < kTxPeriod ? lastPeriod + 1 : lastPeriod;
+          while (done < want && wait.elapsed() < 20000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+          lastPeriod = period;
+        }
+        if (period == kTxPeriod && at % perPeriod < qint64(48000) * 112)
+          continue;
+        for (int i = 0; i < 2048; ++i)
+          block[size_t(i)] = air[size_t((at + i) % perPeriod)];
+        engine.pushAudioAt(block.data(), 2048, 48000, day0 + (at + 2048) * 1000 / 48000 + (at / 2048 * 7) % 30);
+      }
+      QElapsedTimer wait;
+      wait.start();
+      while (got.size() < kPeriods - 1 && wait.elapsed() < 20000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+      qWarning("WSPR long run, period:DT %s", qPrintable(got.join(QLatin1Char(' '))));
+      if (got.size() != kPeriods - 1 || !timed)
+        return fail("WSPR stopped decoding, or its clock slipped, after a few periods");
+    }
   }
   const auto* wspr = window.findChild<QAction*>(QStringLiteral("modeWspr"));
   if (!wspr || !wspr->toolTip().contains(QLatin1String("Tx Pct")) ||

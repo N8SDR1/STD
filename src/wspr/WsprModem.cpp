@@ -2277,27 +2277,66 @@ void WsprEngine::setArmed(bool armed) {
 
 void WsprEngine::clear() {
   pending_.clear();
-  epochMs_ = 0;
+  epochMs_ = 0.0;
+  lateMinMs_ = 0.0;
+  lateSamples_ = 0;
   decodedPeriod_ = -1;
 }
 
 void WsprEngine::pushAudio(const float* samples, int count, int sampleRateHz) {
+  pushAudioAt(samples, count, sampleRateHz, QDateTime::currentMSecsSinceEpoch());
+}
+
+void WsprEngine::pushAudioAt(const float* samples, int count, int sampleRateHz, qint64 nowMs) {
   if (!armed_ || !samples || count < 1 || sampleRateHz < 8000)
     return;
   if (sampleRateHz != rate_) {
     pending_.clear();
     rate_ = sampleRateHz;
   }
-  // epochMs_ is the wall-clock time of pending_[0].
-  const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-  if (pending_.empty())
-    epochMs_ = nowMs - qint64(count) * 1000 / rate_;
+  // epochMs_ is the wall-clock time of pending_[0]. Samples are counted from
+  // there, and the count is held to the wall clock so it cannot drift away.
+  const double msPerSample = 1000.0 / rate_;
+  if (pending_.empty()) {
+    epochMs_ = double(nowMs) - count * msPerSample;
+    lateMinMs_ = 0.0;
+    lateSamples_ = 0;
+  }
+  double late = double(nowMs) - (epochMs_ + (double(pending_.size()) + count) * msPerSample);
+  if (late > 120000.0 || late < -120000.0) {
+    // Nothing held is in this period any more, or the PC clock was set.
+    pending_.clear();
+    epochMs_ = double(nowMs) - count * msPerSample;
+    late = 0.0;
+    lateMinMs_ = 0.0;
+    lateSamples_ = 0;
+  } else if (late > 1000.0) {
+    // Audio stopped for a while, as it does while STD transmits. Hold its
+    // place with silence, so what follows keeps its time in the period.
+    pending_.insert(pending_.end(), static_cast<size_t>(late / msPerSample), 0.0f);
+    late = 0.0;
+    lateMinMs_ = 0.0;
+    lateSamples_ = 0;
+  } else if (late < 0.0) {
+    // Audio cannot arrive before it was received: the start was set late.
+    epochMs_ += late;
+    late = 0.0;
+  }
   pending_.insert(pending_.end(), samples, samples + count);
-  const int cap = rate_ * 130;
-  if (int(pending_.size()) > cap) {
-    const int drop = int(pending_.size()) - cap;
-    pending_.erase(pending_.begin(), pending_.begin() + drop);
-    epochMs_ += qint64(drop) * 1000 / rate_;
+  // Blocks arrive late by a varying amount. The least lateness over 10 s is
+  // real: short dropouts, or a radio clock slower than the PC's.
+  lateMinMs_ = lateSamples_ == 0 ? late : std::min(lateMinMs_, late);
+  lateSamples_ += count;
+  if (lateSamples_ >= qint64(rate_) * 10) {
+    epochMs_ += lateMinMs_;
+    lateSamples_ = 0;
+  }
+  // 126 s covers the 114 s decoded plus the wait for it. Dropping 10 s at a
+  // time keeps the copy off most blocks.
+  if (pending_.size() > static_cast<size_t>(rate_) * 136) {
+    const size_t drop = pending_.size() - static_cast<size_t>(rate_) * 126;
+    pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(drop));
+    epochMs_ += double(drop) * msPerSample;
   }
   // Decode once 114 s of the 2-minute period are in, as WSJT-X does.
   const qint64 periodStart = (nowMs / 120000) * 120000;
@@ -2310,7 +2349,7 @@ void WsprEngine::pushAudio(const float* samples, int count, int sampleRateHz) {
   if (worker_ && worker_->isRunning())
     return;
   decodedPeriod_ = period;
-  const qint64 offset = (periodStart - epochMs_) * rate_ / 1000;
+  const qint64 offset = std::llround((double(periodStart) - epochMs_) * rate_ / 1000.0);
   const int want = rate_ * 114;
   std::vector<float> slice(static_cast<size_t>(want), 0.0f);
   int filled = 0;
@@ -2318,7 +2357,9 @@ void WsprEngine::pushAudio(const float* samples, int count, int sampleRateHz) {
     const qint64 src = offset + i;
     if (src >= 0 && src < qint64(pending_.size())) {
       slice[size_t(i)] = pending_[size_t(src)];
-      ++filled;
+      // The silence held in place of missing audio is not received audio.
+      if (slice[size_t(i)] != 0.0f)
+        ++filled;
     }
   }
   // WSJT-X skips a period that holds less than about half the transmission.
@@ -2343,7 +2384,8 @@ void WsprEngine::pushAudio(const float* samples, int count, int sampleRateHz) {
             return;
           if (!spots.empty()) {
             self->hash_ = *table;
-            wsprSaveHashTable(self->hash_);
+            if (!qEnvironmentVariableIsSet("STD_SELFTEST"))
+              wsprSaveHashTable(self->hash_);
           }
           for (const WsprSpot& spot : spots)
             emit self->spotDecoded(spot, periodStart);
