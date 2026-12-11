@@ -546,6 +546,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   heard_ = new HeardWatch(this);
   heard_->setObjectName(QStringLiteral("heardWatch"));
   heard_->setCall(stationCall());
+  heard_->setWspr(profile_ && wsprMode(profile_->digitalMode()));
   connect(heard_, &HeardWatch::changed, this, [this] { showHeard(); });
   // The logger link: Status once a second when it changes, and the
   // logger's Reply, Halt Tx, and Free Text.
@@ -4983,6 +4984,9 @@ void MainWindow::activateDigitalMode(const QString& modeName) {
     const QSignalBlocker block(action);
     action->setChecked(on);
   });
+  // WSPR receivers report to WSPRnet, not PSK Reporter.
+  if (heard_)
+    heard_->setWspr(wsprMode(modeName));
   const bool hell = hellFamily(modeName);
   const bool text = keyboardTextMode(modeName);
   const bool sequenced = sequencedFamily(modeName);
@@ -5873,7 +5877,7 @@ void MainWindow::showGuide() {
       {"Line between periods",
        "Options → Decode List Options → Line between periods is off until ticked. The list keeps earlier periods, and a line is drawn when the next period starts, with that period's time on it, so the slots stay apart. It is the other choice from New period clears the message list: turning one on turns the other off. The same line is drawn on the RX Frequency list. A click on the line does nothing. It does not key."},
       {"Who heard me",
-       "Options → Network Configuration → Show who heard me (PSK Reporter), off until ticked, puts a chip on the status bar: HEARD, the number of stations that reported hearing your callsign (from Options → User) in the last 15 minutes on the band you are on, and the farthest of them, for example \"HEARD 23 · 20m · best VK3XX 16400 km\". It is green when someone heard you and grey when nobody has. Click it for the list, farthest first: call, country, band, mode, the SNR they heard you at, distance, and time. STD asks PSK Reporter every five minutes, as PSK Reporter asks, and only while you have transmitted in the last half hour; listening sends nothing. Changing band redraws the chip at once for the new band, and the Need column with it. It does not key."},
+       "Options → Network Configuration → Show who heard me (PSK Reporter), off until ticked, puts a chip on the status bar: HEARD, the number of stations that reported hearing your callsign (from Options → User) in the last 15 minutes on the band you are on, and the farthest of them, for example \"HEARD 23 · 20m · best VK3XX 16400 km\". In WSPR the reports come from WSPRnet instead (read through wspr.live), because WSPR receivers send their spots there and few send them to PSK Reporter; WSPR looks back 30 minutes, since you transmit only one period in several, and a spot reaches WSPRnet a few minutes after the period ends. It is green when someone heard you and grey when nobody has. Click it for the list, farthest first: call, country (blank for WSPRnet), band, mode, the SNR they heard you at, distance, and time. STD asks every five minutes, as PSK Reporter asks, and only while you have transmitted in the last half hour; listening sends nothing. Changing to or from WSPR clears the list and asks the other source. Changing band redraws the chip at once for the new band, and the Need column with it. It does not key."},
       {"Clock check",
        "The clock check watches the DT of the FT8, FT4, and FT2 decodes. When the middle of the last few minutes of them is off by more than 1 s in FT8, 0.5 s in FT4, or 0.3 s in FT2, the status bar shows Clock 1.3 s fast (or slow) and the status line says so once. It needs eight decodes from two periods, and a few stations far off do not move it. STD does not change the clock: sync it with Windows time, Meinberg NTP, or BktTimeSync. It does not key."},
       {"QRV",
@@ -9783,10 +9787,11 @@ void MainWindow::showHeard() {
     text += QStringLiteral(" · best %1 %2 %3").arg(bestCall).arg(qlonglong(std::llround(shown)))
                 .arg(distMiles_ ? QStringLiteral("mi") : QStringLiteral("km"));
   }
-  QString tip = QStringLiteral("Stations that reported hearing %1 to PSK Reporter in the last 15 minutes, on this "
+  QString tip = QStringLiteral("Stations that reported hearing %1 to %2 in the last %3 minutes, on this "
                                "band. Click for the list. Asked every five minutes, only while you have "
                                "transmitted in the last half hour. This does not key.")
-                    .arg(stationCall().isEmpty() ? QStringLiteral("your call") : stationCall());
+                    .arg(stationCall().isEmpty() ? QStringLiteral("your call") : stationCall(), heard_->sourceName())
+                    .arg(heard_->keepMinutes());
   if (heard_->checkedAt().isValid())
     tip += QStringLiteral("\nChecked %1Z.").arg(heard_->checkedAt().toUTC().toString(QStringLiteral("HH:mm")));
   if (!heard_->lastError().isEmpty())
@@ -9818,8 +9823,13 @@ void MainWindow::openHeardList(const QPoint& at) {
   }
   std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.km > b.km; });
   auto* title = new QLabel(rows.isEmpty()
-                               ? QStringLiteral("Nobody has reported hearing you in the last 15 minutes.")
-                               : QStringLiteral("Heard by %1 in the last 15 minutes, farthest first").arg(rows.size()),
+                               ? QStringLiteral("Nobody has reported hearing you to %1 in the last %2 minutes.")
+                                     .arg(heard_->sourceName())
+                                     .arg(heard_->keepMinutes())
+                               : QStringLiteral("Heard by %1 in the last %2 minutes (%3), farthest first")
+                                     .arg(rows.size())
+                                     .arg(heard_->keepMinutes())
+                                     .arg(heard_->sourceName()),
                            popup);
   layout->addWidget(title);
   if (!rows.isEmpty()) {
@@ -11179,13 +11189,14 @@ void MainWindow::openNetworkDialog() {
   dialog.setMinimumWidth(460);
   auto* enable = new QCheckBox(QStringLiteral("Enable PSK Reporter style spots"), &dialog);
   enable->setChecked(settings.value(QStringLiteral("dx/reportEnabled"), false).toBool());
-  auto* heardMe = new QCheckBox(QStringLiteral("Show who heard me (PSK Reporter)"), &dialog);
+  auto* heardMe = new QCheckBox(QStringLiteral("Show who heard me (PSK Reporter; WSPRnet in WSPR)"), &dialog);
   heardMe->setObjectName(QStringLiteral("heardMe"));
   heardMe->setChecked(heard_ && heard_->enabled());
   heardMe->setToolTip(QStringLiteral(
       "A chip on the status bar counts the stations that reported hearing your callsign (Options → User) "
-      "to PSK Reporter in the last 15 minutes on this band; click it for the list, farthest first. STD "
-      "asks PSK Reporter every five minutes, only while you have transmitted in the last half hour. "
+      "to PSK Reporter in the last 15 minutes on this band; click it for the list, farthest first. In WSPR "
+      "it asks WSPRnet instead, where WSPR receivers send their spots, and looks back 30 minutes. STD "
+      "asks every five minutes, only while you have transmitted in the last half hour. "
       "Off asks nothing. This does not key."));
   auto* reportWspr = new QCheckBox(QStringLiteral("Also send WSPR spots to PSK Reporter"), &dialog);
   reportWspr->setObjectName(QStringLiteral("reportWspr"));
