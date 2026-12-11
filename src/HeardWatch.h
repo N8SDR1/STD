@@ -1,11 +1,13 @@
 // Copyright (C) 2026 Rick Langford (N8SDR)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Who heard me: the stations that reported hearing this callsign to PSK
-// Reporter. Off until the operator turns it on. Asks only while this
-// station has transmitted in the last half hour, and no more than every five
-// minutes, as PSK Reporter asks. The callsign is the one in Options → User.
-// This only reads; it does not key.
+// Who heard me: the stations that reported hearing this callsign. Off until
+// the operator turns it on. In WSPR the reports come from the WSPRnet spot
+// database (read through wspr.live), where WSPR receivers send them; in every
+// other mode from PSK Reporter. Asks only while this station has transmitted
+// in the last half hour, and no more than every five minutes, as PSK Reporter
+// asks. The callsign is the one in Options → User. This only reads; it does
+// not key.
 
 #pragma once
 
@@ -39,12 +41,22 @@ public:
   void setCall(const QString& call);
   // Our transmitter keyed: ask within a minute or two, then every five.
   void noteTransmit();
+  // WSPR asks WSPRnet instead of PSK Reporter. A change drops the reports
+  // and asks again soon if we transmitted recently.
+  void setWspr(bool on);
+  bool wspr() const { return wspr_; }
+  // "PSK Reporter" or "WSPRnet", and how far back the reports go.
+  QString sourceName() const;
+  int keepMinutes() const;
 
   static QString url(const QString& call);
+  static QString wsprUrl(const QString& call);
   // PSK Reporter's XML. Empty with error set when it is not a report list.
   static QList<HeardReport> parse(const QByteArray& xml, QString* error = nullptr);
+  // wspr.live's JSON (FORMAT JSON). Empty with error set when it is not a spot list.
+  static QList<HeardReport> parseWspr(const QByteArray& json, QString* error = nullptr);
 
-  // The reports of the last 15 minutes, newest kept per station.
+  // The reports of the last keepMinutes(), newest kept per station and band.
   const QList<HeardReport>& reports() const { return reports_; }
   void setReports(const QList<HeardReport>& reports);
   QDateTime checkedAt() const { return checkedAt_; }
@@ -63,6 +75,7 @@ private:
   QTimer* timer_ = nullptr;
   QTimer* soon_ = nullptr;
   bool enabled_ = false;
+  bool wspr_ = false;
   bool busy_ = false;
   QString call_;
   QDateTime lastTx_;

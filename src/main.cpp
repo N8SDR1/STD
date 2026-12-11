@@ -6322,6 +6322,30 @@ By ops fm Berbera (LK20mk); HF
       return fail("the heard-me chip does not follow its on/off");
     }
   }
+  {
+    // In WSPR the chip reads WSPRnet's spots, as wspr.live returns them.
+    const QByteArray json =
+        "{\"meta\":[],\"data\":["
+        "{\"time\":\"2026-12-11 23:26:00\",\"frequency\":3570100,\"rx_sign\":\"KC2DAC\",\"rx_loc\":\"FN02sv\",\"snr\":-24},"
+        "{\"time\":\"2026-12-11 23:16:00\",\"frequency\":3570098,\"rx_sign\":\"KC2DAC\",\"rx_loc\":\"FN02sv\",\"snr\":-27},"
+        "{\"time\":\"2026-12-11 23:26:00\",\"frequency\":\"14097100\",\"rx_sign\":\"n9awu\",\"rx_loc\":\"EM69sm\",\"snr\":19}"
+        "],\"rows\":3}";
+    QString err;
+    const QList<HeardReport> spots = HeardWatch::parseWspr(json, &err);
+    bool newest = false;
+    bool upper = false;
+    for (const HeardReport& r : spots) {
+      newest = newest || (r.call == QLatin1String("KC2DAC") && r.snr == -24 && r.freqHz == 3570100 &&
+                          r.time.toUTC().time() == QTime(23, 26) && r.mode == QLatin1String("WSPR"));
+      upper = upper || (r.call == QLatin1String("N9AWU") && r.freqHz == 14097100);
+    }
+    const QString u = HeardWatch::wsprUrl(QStringLiteral("n8sdr'; drop"));
+    if (!err.isEmpty() || spots.size() != 2 || !newest || !upper ||
+        !HeardWatch::parseWspr("Code: 62. DB::Exception", &err).isEmpty() || err.isEmpty() ||
+        !u.startsWith(QLatin1String("https://db1.wspr.live/?query=")) ||
+        !QUrl::fromPercentEncoding(u.toUtf8()).contains(QLatin1String("tx_sign = 'N8SDRDROP'")))
+      return fail("WSPRnet heard-me spots were read wrong");
+  }
   qInfo("STD self-test ok");
   return 0;
 }
