@@ -60,8 +60,10 @@ struct Band {
   qint64 dial;
 };
 
+// USB dials from WSJT-X, JTDX, and WSPRnet. WSPRnet lists 5287200 and 5364700
+// for 60 m; 5287200 is outside the US allocation, so 60 m is 5364700.
 constexpr Band kBands[10] = {
-    {"160m", 136000},    {"80m", 1836600},   {"60m", 5357000},   {"40m", 7038600},
+    {"160m", 1836600},   {"80m", 3568600},   {"60m", 5364700},   {"40m", 7038600},
     {"30m", 10138700},   {"20m", 14095600},  {"17m", 18104600},  {"15m", 21094600},
     {"12m", 24924600},   {"10m", 28124600},
 };

@@ -3972,9 +3972,24 @@ int shellReady(MainWindow& window) {
   if (window.findChild<QLineEdit*>(QStringLiteral("wsprCall")) ||
       window.findChild<QLineEdit*>(QStringLiteral("wsprGrid")))
     return fail("WSPR added a callsign field");
-  if (wsprBandIndex(0) != 0 || wsprBandIndex(10) != 5 || wsprDialHz(5) != 14095600 ||
-      wsprDialHz(4) != 10138700 || wsprDialHz(3) != 7038600 || wsprDialHz(0) != 136000)
-    return fail("WSPR dials are wrong");
+  if (wsprBandIndex(0) != 0 || wsprBandIndex(10) != 5)
+    return fail("WSPR band order is wrong");
+  {
+    // Every dial beside its band name, so a shifted row cannot pass.
+    const struct {
+      const char* name;
+      qint64 hz;
+    } want[] = {{"160m", 1836600}, {"80m", 3568600},  {"60m", 5364700},  {"40m", 7038600},
+                {"30m", 10138700}, {"20m", 14095600}, {"17m", 18104600}, {"15m", 21094600},
+                {"12m", 24924600}, {"10m", 28124600}};
+    for (int i = 0; i < 10; ++i) {
+      if (wsprBandName(i) != QLatin1String(want[i].name) || wsprDialHz(i) != want[i].hz ||
+          qrv::bandForHz(wsprDialHz(i)) != QLatin1String(want[i].name)) {
+        qCritical("WSPR %s dial is %lld", want[i].name, static_cast<long long>(wsprDialHz(i)));
+        return fail("WSPR dials are wrong");
+      }
+    }
+  }
   for (int i = 0; i < 10; ++i) {
     const auto* button = window.findChild<QPushButton*>(QStringLiteral("wsprBand%1").arg(i));
     if (!button || button->text() != wsprBandName(i) ||

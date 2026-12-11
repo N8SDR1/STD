@@ -5589,7 +5589,8 @@ void MainWindow::showGuide() {
        "corrects the frame with the LDPC code, and prints every JS8 signal in the passband. "
        "Fast, Turbo, Slow, and Ultra are not on this menu. "
        "Mode → WSPR is WSPR-2 from WSJT-X and JTDX. Even UTC minutes. "
-       "Band buttons QSY to the WSPR dials. There is no macro bar. Tx power, Tx Pct, "
+       "Band buttons QSY to the WSPR dials: 160 m is 1836.6 kHz, 80 m is 3568.6, and 60 m is 5364.7. "
+       "There is no macro bar. Tx power, Tx Pct, "
        "and Band Hopping. The locator is the one in Options → User. TX sends that message. "
        "Receive titles Time, dB, DT, Frequency, Drift, Call, Locator, and Report stay on screen "
        "while the rows scroll. A rule separates the periods. DT is the time offset. Report is the "
@@ -7414,8 +7415,6 @@ bool MainWindow::maRestrictedDial() const {
   static const qint64 kFt[] = {1840000,  3573000,  7074000,  10136000, 14074000, 18100000, 21074000,
                                24915000, 28074000, 3575000,  7047000,  10140000, 14080000, 18104000,
                                21140000, 24919000, 28180000};
-  static const qint64 kWspr[] = {1836600,  5364700,  3568600,  7038600,  10138700,
-                                 14095600, 18104600, 21094600, 24924600, 28124600};
   qint64 dial = liveDialHz_;
   if (dial < 100000 && profile_)
     dial = profile_->dialHz();
@@ -7425,8 +7424,8 @@ bool MainWindow::maRestrictedDial() const {
     if (std::llabs(dial - f) < 3000)
       return true;
   }
-  for (qint64 f : kWspr) {
-    const qint64 d = dial - f;
+  for (int i = 0; i < 10; ++i) {
+    const qint64 d = dial - wsprDialHz(i);
     if (d > -3500 && d < 300)
       return true;
   }
