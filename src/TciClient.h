@@ -22,6 +22,8 @@ public:
   static constexpr int kAudioRate = 12000;
 
   explicit TciClient(QObject* parent = nullptr);
+  // Self-test only: handle one binary frame as if it came off the socket.
+  void feedBinaryForTest(const QByteArray& frame) { onBinary(frame); }
 
   void connectToHost(const QString& host, quint16 port);
   void disconnectFromHost();
@@ -54,6 +56,27 @@ public:
   // may be using the readings. Does not key and does not send START.
   void enableRxSensors();
 
+  // TCI audio sample formats, as the frame header names them.
+  static constexpr quint32 kInt16 = 0;
+  static constexpr quint32 kInt24 = 1;
+  static constexpr quint32 kInt32 = 2;
+  static constexpr quint32 kFloat32Format = 3;
+  // Bytes per scalar, or 0 for a format STD cannot read.
+  static int bytesPerSample(quint32 format);
+  // Channel 0 of interleaved little-endian samples, as float in ±1.
+  // False for a format STD cannot read.
+  // container is the bytes each sample takes in the frame: the format's
+  // own size, or 4 for 24-bit carried in 32-bit words.
+  static bool decodeChannel0(quint32 format, const char* src, int frames, int channels, float* dst,
+                             int container = 0);
+  // Bytes each sample takes, judged from the frame: the format's size,
+  // or 4 when a 24-bit frame is exactly 4 bytes a sample.
+  static int containerBytes(quint32 format, int payloadBytes, int scalars);
+  // "24-bit, 48000 Hz, 2 channels", or "format 7 (not readable), ...".
+  static QString describeFormat(quint32 format, int sampleRateHz, int channels);
+  // The receive audio format last seen, empty before the first frame.
+  QString rxFormat() const { return rxFormat_; }
+
 signals:
   void sessionUp(const QString& host, quint16 port);
   void sessionDown(const QString& error);
@@ -75,6 +98,9 @@ signals:
   // Host TX_CHRONO pull. length is the header scalar count. Answer with
   // pushTxAudio. This is not a key and it is not START.
   void txPull(int sampleRateHz, int length, int channels);
+  // The receive audio format changed (first frame, or the server or
+  // another client switched it). readable is false when STD drops it.
+  void rxFormatChanged(const QString& text, bool readable);
 
 private:
   void sendCommand(const QString& command);
@@ -99,6 +125,16 @@ private:
   bool transmit_ = false;
   bool audioStarted_ = false;
   float txGain_ = 1.0f;
+  QString rxFormat_;
+  quint32 lastFormat_ = 0xffffffffu;
+  quint32 lastRate_ = 0;
+  quint32 lastChannels_ = 0;
+  // The stereo channel receive audio is read from: 0, or 1 when only the
+  // right channel carries the receiver.
+  int rxChannel_ = 0;
+  // Receiver 0 audio was seen this recently (ms since epoch); other
+  // receivers are dropped while it keeps coming.
+  qint64 lastRx0Ms_ = 0;
 };
 
 void openTciConnectDialog(QWidget* parent, TciClient* client);

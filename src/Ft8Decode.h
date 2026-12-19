@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include <QObject>
 #include <QString>
 
@@ -23,6 +25,9 @@ public:
   explicit Ft8Decode(QObject* parent = nullptr);
   ~Ft8Decode() override;
 
+  // The low-pass applied before audio is cut to 12 kHz (empty at 12 kHz or
+  // below). Public for the self-test.
+  static std::vector<float> antiAliasTaps(int sampleRateHz);
   void pushAudio(const float* samples, int count, int sampleRateHz);
   void setArmed(bool armed, int lowHz, int highHz);
   void setSpot(int rxHz, int txHz);

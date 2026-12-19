@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "TciClient.h"
+#include <QDateTime>
 
 #include <QtEndian>
 
@@ -24,6 +25,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 
@@ -240,6 +242,9 @@ void TciClient::beginSession() {
   // not sent here. Tune and TX are the only callers of setTransmit.
   sendCommand(QStringLiteral("AUDIO_START:0"));
   audioStarted_ = true;
+  rxChannel_ = 0;
+  lastFormat_ = 0xffffffffu;
+  lastRx0Ms_ = 0;
 }
 
 void TciClient::stopAudio() {
@@ -349,9 +354,9 @@ void TciClient::onBinary(const QByteArray& frame) {
   if (stream.status() != QDataStream::Ok)
     return;
 
-  Q_UNUSED(receiver);
   Q_UNUSED(codec);
   Q_UNUSED(crc);
+  const int payloadBytes = frame.size() - kHeaderBytes;
   // Host pull. The reply is type-2 audio from the TX pump. No START.
   if (type == kTxChrono) {
     if (length > 0 && length <= 16384)
@@ -364,36 +369,162 @@ void TciClient::onBinary(const QByteArray& frame) {
   // Lyra's type-1 payload is one demodulated channel, duplicated when
   // the header says stereo. Channel 0 is that real audio. No TX reply.
   const int ch = channels < 1 ? 1 : int(channels);
-  const int bps = format == kFloat32 ? 4 : format == 0 ? 2 : 0;
+  const int bps = containerBytes(format, payloadBytes, int(length));
+  // AUDIO_STREAM_SAMPLE_TYPE is global: any client, or the server, can
+  // change the format mid-session. Follow it and say so.
+  if (format != lastFormat_ || sampleRate != lastRate_ || channels != lastChannels_) {
+    lastFormat_ = format;
+    lastRate_ = sampleRate;
+    lastChannels_ = channels;
+    rxFormat_ = describeFormat(format, int(sampleRate), ch);
+    qInfo("TCI receive audio: %s", qPrintable(rxFormat_));
+    emit rxFormatChanged(rxFormat_, bps != 0);
+  }
   if (bps == 0 || length == 0)
     return;
-  const int scalars = int(length);
-  const int payload = frame.size() - kHeaderBytes;
-  if (payload < scalars * bps)
-    return;
+  // Trust the bytes that arrived over the header's count if they differ.
+  int scalars = int(length);
+  if (payloadBytes < scalars * bps)
+    scalars = payloadBytes / bps;
   const int frames = scalars / ch;
   if (frames <= 0)
+    return;
+  // We asked for receiver 0. Some servers send every receiver's audio to
+  // every client; mixing two receivers into one stream breaks decoding.
+  // A server that numbers its only receiver differently still works:
+  // other receivers are dropped only while receiver 0 keeps arriving.
+  const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+  if (receiver == 0)
+    lastRx0Ms_ = nowMs;
+  else if (nowMs - lastRx0Ms_ <= 2000)
     return;
 
   QByteArray mono(frames * int(sizeof(float)), Qt::Uninitialized);
   float* dst = reinterpret_cast<float*>(mono.data());
-  const char* src = frame.constData() + kHeaderBytes;
-  if (format == kFloat32) {
-    for (int i = 0; i < frames; ++i) {
-      const quint32 bits = qFromLittleEndian<quint32>(src + (i * ch) * 4);
-      float value = 0.0f;
-      std::memcpy(&value, &bits, sizeof(value));
-      dst[i] = value;
-    }
-  } else {
-    for (int i = 0; i < frames; ++i) {
-      const qint16 sample = qFromLittleEndian<qint16>(src + (i * ch) * 2);
-      dst[i] = float(sample) / 32768.0f;
+  const char* base = frame.constData() + kHeaderBytes;
+  if (!decodeChannel0(format, base, frames, ch, dst, bps))
+    return;
+  // Lyra and stock Thetis put the same receiver audio in both channels;
+  // when the left is silent and the right is not, the receiver is on the
+  // right, so read that one.
+  if (ch >= 2) {
+    auto rmsOf = [frames](const float* x) {
+      double sum = 0.0;
+      for (int i = 0; i < frames; ++i)
+        sum += double(x[i]) * double(x[i]);
+      return std::sqrt(sum / frames);
+    };
+    const double rms0 = rmsOf(dst);
+    QByteArray right(frames * int(sizeof(float)), Qt::Uninitialized);
+    auto* r = reinterpret_cast<float*>(right.data());
+    if (decodeChannel0(format, base + bps, frames, ch, r, bps)) {
+      const double rms1 = rmsOf(r);
+      if (rxChannel_ == 0 && rms1 > 1.0e-6 && rms1 > rms0 * 4.0)
+        rxChannel_ = 1;
+      else if (rxChannel_ == 1 && rms0 > 1.0e-6 && rms0 > rms1 * 4.0)
+        rxChannel_ = 0;
+      if (rxChannel_ == 1)
+        std::memcpy(dst, r, size_t(frames) * sizeof(float));
     }
   }
   if (sampleRate > 0)
     sampleRate_ = int(sampleRate);
   emit rxAudio(sampleRate_, mono);
+}
+
+int TciClient::bytesPerSample(quint32 format) {
+  switch (format) {
+    case kInt16:
+      return 2;
+    case kInt24:
+      return 3;
+    case kInt32:
+    case kFloat32Format:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+int TciClient::containerBytes(quint32 format, int payloadBytes, int scalars) {
+  const int own = bytesPerSample(format);
+  if (format == kInt24 && scalars > 0 && payloadBytes >= scalars * 4 && payloadBytes < scalars * 4 + 4)
+    return 4;
+  return own;
+}
+
+bool TciClient::decodeChannel0(quint32 format, const char* src, int frames, int channels, float* dst,
+                               int container) {
+  const int own = bytesPerSample(format);
+  if (own == 0 || !src || !dst || frames < 0)
+    return false;
+  const int bps = container > 0 ? container : own;
+  if (format == kInt24 && bps == 4) {
+    // 24-bit in 32-bit words: low-justified (±2^23) or left-justified
+    // (±2^31). Judge the block by its largest value.
+    const int stride = (channels < 1 ? 1 : channels) * 4;
+    qint64 peak = 0;
+    for (int i = 0; i < frames; ++i)
+      peak = std::max<qint64>(peak, std::abs(qint64(qFromLittleEndian<qint32>(src + i * stride))));
+    const double full = peak <= (qint64(1) << 23) ? 8388608.0 : 2147483648.0;
+    for (int i = 0; i < frames; ++i)
+      dst[i] = float(double(qFromLittleEndian<qint32>(src + i * stride)) / full);
+    return true;
+  }
+  const int stride = (channels < 1 ? 1 : channels) * bps;
+  for (int i = 0; i < frames; ++i) {
+    const auto* p = reinterpret_cast<const unsigned char*>(src + i * stride);
+    switch (format) {
+      case kInt16:
+        dst[i] = float(qFromLittleEndian<qint16>(p)) / 32768.0f;
+        break;
+      case kInt24: {
+        // Three bytes, little-endian, sign in the top bit of the third.
+        qint32 v = qint32(p[0]) | (qint32(p[1]) << 8) | (qint32(p[2]) << 16);
+        if (v & 0x800000)
+          v -= 0x1000000;
+        dst[i] = float(v) / 8388608.0f;
+        break;
+      }
+      case kInt32:
+        dst[i] = float(double(qFromLittleEndian<qint32>(p)) / 2147483648.0);
+        break;
+      default: {
+        const quint32 bits = qFromLittleEndian<quint32>(p);
+        float value = 0.0f;
+        std::memcpy(&value, &bits, sizeof(value));
+        dst[i] = value;
+        break;
+      }
+    }
+  }
+  return true;
+}
+
+QString TciClient::describeFormat(quint32 format, int sampleRateHz, int channels) {
+  QString kind;
+  switch (format) {
+    case kInt16:
+      kind = QStringLiteral("16-bit");
+      break;
+    case kInt24:
+      kind = QStringLiteral("24-bit");
+      break;
+    case kInt32:
+      kind = QStringLiteral("32-bit integer");
+      break;
+    case kFloat32Format:
+      kind = QStringLiteral("32-bit float");
+      break;
+    default:
+      kind = QStringLiteral("format %1 (STD cannot read it)").arg(format);
+      break;
+  }
+  return QStringLiteral("%1, %2 Hz, %3 channel%4")
+      .arg(kind)
+      .arg(sampleRateHz)
+      .arg(channels)
+      .arg(channels == 1 ? QString() : QStringLiteral("s"));
 }
 
 void TciClient::setTxGain(float linear) {

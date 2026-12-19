@@ -223,20 +223,20 @@ layout: null
       <p class="joke">The real expansion is Shift, Tone, Decode. Around the shack it also answers to Sending Transmittal Disease, because this build is still in the contagious stage. It keys on the bench, it has not finished making the rounds, and the recommended treatment is another shot of bourbon while the modes get proved on the air.</p>
       <p class="bourbon">STD: Help keep the infections spreading and buy us a shot of bourbon.</p>
       <div class="chips">
-        <span class="badge">v0.1.25 · testing phase · highly transmissible · GPL v3</span>
-        <a class="badge chip-download" href="https://github.com/N8SDR1/STD/releases/download/v0.1.25/STD-Setup-0.1.25.exe">Download STD</a>
-        <a class="badge chip-release" href="https://github.com/N8SDR1/STD/releases/tag/v0.1.25">Releases</a>
+        <span class="badge">v0.1.26 · testing phase · highly transmissible · GPL v3</span>
+        <a class="badge chip-download" href="https://github.com/N8SDR1/STD/releases/download/v0.1.26/STD-Setup-0.1.26.exe">Download STD</a>
+        <a class="badge chip-release" href="https://github.com/N8SDR1/STD/releases/tag/v0.1.26">Releases</a>
       </div>
       <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/N8SDR1/STD/releases/download/v0.1.25/STD-Setup-0.1.25.exe">Download STD</a>
-        <a class="btn btn-ghost" href="https://github.com/N8SDR1/STD/releases/tag/v0.1.25">Releases</a>
+        <a class="btn btn-primary" href="https://github.com/N8SDR1/STD/releases/download/v0.1.26/STD-Setup-0.1.26.exe">Download STD</a>
+        <a class="btn btn-ghost" href="https://github.com/N8SDR1/STD/releases/tag/v0.1.26">Releases</a>
         <a class="btn btn-ghost" href="https://github.com/N8SDR1/STD">★ GitHub</a>
         <a class="btn btn-ghost" href="https://github.com/N8SDR1/STD/wiki">📖 Wiki</a>
         <a class="btn btn-ghost" href="https://www.paypal.com/donate/?business=NP2ZQS4LR454L&amp;no_recurring=0&amp;item_name=STD%3A+Help+keep+the+infections+spreading+and+buy+us+a+shot+of+bourbon.&amp;currency_code=USD">☕ Bourbon</a>
         <a class="btn btn-ghost" href="https://n8sdr1.github.io/Lyra-SDR-cpp/">Lyra</a>
         <a class="btn btn-ghost" href="https://n8sdr1.github.io/SDRLoggerPlus/">SDRLogger+</a>
       </div>
-      <p class="platforms">Windows installer · STD-Setup-0.1.25.exe · not a zip · 64-bit · Qt 6.11.1 MSVC · CW stays in Lyra</p>
+      <p class="platforms">Windows installer · STD-Setup-0.1.26.exe · not a zip · 64-bit · Qt 6.11.1 MSVC · CW stays in Lyra</p>
     </header>
 
     <section class="showcase">
@@ -295,6 +295,7 @@ layout: null
         <div class="card"><h3><span class="ico">⌨️</span> Keyboard TX</h3><p>On Hell, RTTY, PSK, QPSK, Olivia, Contestia, MFSK, DominoEX, Thor, and MT63, a finished pass takes the sent text off the front of the transmit box, as Fldigi does, so the next TX sends only new text. A stopped pass takes the characters that already went out. Text you change during the pass stays. JS8 keeps its own queue. RTTY, PSK, and QPSK send live, as Fldigi does: TX keys and sends what is in the box, text typed while on the air goes out as it is typed, and an empty box sends idle (LTRS in RTTY, phase reversals in PSK) without dropping TRX. Press TX once to end after the box is sent, and again to stop at once; characters not yet on the air go back into the box. A ▶ macro (one with &lt;TX&gt;) keys when Macros key is on and, with &lt;RX&gt;, returns to RX when its text is done. A macro pressed while on the air is added to the box. Back to RX after (on, 25 s by default; 5, 10, 15, or 25 s) ends a live transmission by itself when nothing new was typed for that long; turn it off to stay keyed until you press TX.</p></div>
         <div class="card"><h3><span class="ico">🔊</span> Speech</h3><p>Options → Speech has Receive and Transmit. Transmit is Talk. Hold Talk on the transmit panel, speak, and let go. The words land at the end of the transmit box. It records the PC microphone, never the radio, and it does not key. Speech to text stays off until you show Talk. The model is Whisper, on the CPU, and Base is the recommended download. Receive reads RTTY, PSK, QPSK, Olivia, Contestia, MFSK, DominoEX, Thor, and MT63 aloud with a Windows voice on a device you pick, not through the radio, and it stops while you transmit. Hell is a picture and is not read, nor are JS8 or the FT8 family. Read received text aloud is off until you turn it on. Nothing on that tab keys, and START is never sent.</p></div>
         <div class="card"><h3><span class="ico">📊</span> Waterfall</h3><p>The picture updates once per turn, so a quiet band does not keep the CPU and the GPU busy. Floor, Range, Auto, and Flatten are unchanged. None of this keys, and START is never sent.</p></div>
+        <div class="card"><h3><span class="ico">🎧</span> TCI audio</h3><p>Reads 16-bit, 24-bit, and 32-bit receive audio, names the format on the status line, and ignores a second receiver sent alongside the first. Full waterfall and no decodes? Check the PC clock, then turn off NR and auto notch in the radio program.</p></div>
         <div class="card"><h3><span class="ico">📝</span> Macros</h3><p>Reads Fldigi macro files as they are. A macro's own tags decide what a click does: &lt;TX&gt; keys (▶ on the button), no &lt;TX&gt; adds the text to the transmit box, so macros chain. The red Macros key chip is the lock. The QSO bar and Options → User fill the tags, hovering shows exactly what will go out, and &lt;LOG&gt; logs once the text has been sent. &lt;TIMER:15&gt; repeats a CQ until someone answers, and &lt;WX&gt; sends your local weather from Open-Meteo, an NWS station, or your Ambient or Ecowitt station. <a href="https://github.com/N8SDR1/STD/wiki/Macros">Macro notes</a>.</p></div>
       </div>
     </section>
@@ -376,7 +377,7 @@ layout: null
 
   <footer>
     <p>© 2026 Rick Langford (N8SDR) · Shift, Tone, Decode · Sending Transmittal Disease · GPL v3</p>
-    <p style="margin-top:6px;"><a href="https://github.com/N8SDR1/STD/releases/download/v0.1.25/STD-Setup-0.1.25.exe">Download STD</a> · <a href="https://github.com/N8SDR1/STD/releases/tag/v0.1.25">Releases</a> · <a href="https://github.com/N8SDR1/STD">GitHub</a> · <a href="https://github.com/N8SDR1/STD/wiki">Wiki</a> · <a href="https://n8sdr1.github.io/Lyra-SDR-cpp/">Lyra</a> · <a href="https://n8sdr1.github.io/SDRLoggerPlus/">SDRLogger+</a></p>
+    <p style="margin-top:6px;"><a href="https://github.com/N8SDR1/STD/releases/download/v0.1.26/STD-Setup-0.1.26.exe">Download STD</a> · <a href="https://github.com/N8SDR1/STD/releases/tag/v0.1.26">Releases</a> · <a href="https://github.com/N8SDR1/STD">GitHub</a> · <a href="https://github.com/N8SDR1/STD/wiki">Wiki</a> · <a href="https://n8sdr1.github.io/Lyra-SDR-cpp/">Lyra</a> · <a href="https://n8sdr1.github.io/SDRLoggerPlus/">SDRLogger+</a></p>
   </footer>
 </body>
 </html>

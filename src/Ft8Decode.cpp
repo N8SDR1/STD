@@ -344,6 +344,11 @@ struct Ft8Decode::Private {
   int decim = 0;
   double residual = 0;
   int rate = 0;
+  // Low-pass ahead of the cut to 12 kHz: whatever lies above 6 kHz in the
+  // input would otherwise fold down onto the signals.
+  std::vector<float> taps;
+  std::vector<float> hist;  // the last taps.size() inputs, twice over
+  int histPos = 0;
   bool armed = false;
   Period mode = Period::Ft8;
   bool threeStage = true;
@@ -494,6 +499,29 @@ void Ft8Decode::ensureWorker() {
   d_->worker.start();
 }
 
+std::vector<float> Ft8Decode::antiAliasTaps(int sampleRateHz) {
+  // Blackman-windowed sinc, -6 dB at 5300 Hz, down past 80 dB by 6 kHz at
+  // 48 kHz. The decoders use up to 5 kHz of audio. None below 12 kHz in.
+  if (sampleRateHz <= 12000)
+    return {};
+  constexpr double kPi = 3.14159265358979323846;
+  const double fc = 5300.0 / double(sampleRateHz);
+  const int n = (std::max)(31, int(std::lround(5.5 * double(sampleRateHz) / 1000.0)) | 1);
+  std::vector<float> taps(static_cast<size_t>(n));
+  const double mid = (n - 1) / 2.0;
+  double sum = 0.0;
+  for (int k = 0; k < n; ++k) {
+    const double t = k - mid;
+    const double sinc = t == 0.0 ? 2.0 * fc : std::sin(2.0 * kPi * fc * t) / (kPi * t);
+    const double w = 0.42 - 0.5 * std::cos(2.0 * kPi * k / (n - 1)) + 0.08 * std::cos(4.0 * kPi * k / (n - 1));
+    taps[static_cast<size_t>(k)] = float(sinc * w);
+    sum += sinc * w;
+  }
+  for (float& t : taps)
+    t = float(t / sum);
+  return taps;
+}
+
 void Ft8Decode::pushAudio(const float* samples, int count, int sampleRateHz) {
   if (!samples || count <= 0 || sampleRateHz < 8000)
     return;
@@ -504,6 +532,36 @@ void Ft8Decode::pushAudio(const float* samples, int count, int sampleRateHz) {
     d_->rate = sampleRateHz;
     d_->decim = 0;
     d_->residual = 0;
+    d_->taps = Ft8Decode::antiAliasTaps(sampleRateHz);
+    d_->hist.assign(d_->taps.size() * 2, 0.0f);
+    d_->histPos = 0;
+  }
+  // Low-pass each input sample when the rate is above 12 kHz. hist holds
+  // the window twice so the newest taps.size() samples are always in a row.
+  const size_t ntaps = d_->taps.size();
+  std::vector<float> filtered;
+  if (ntaps > 0) {
+    filtered.resize(static_cast<size_t>(count));
+    float* hist = d_->hist.data();
+    const float* taps = d_->taps.data();
+    // An exact cut keeps every step-th sample; only those need the sum.
+    const int step = sampleRateHz % kAudioRate == 0 ? sampleRateHz / kAudioRate : 1;
+    const int decim0 = d_->decim;
+    for (int i = 0; i < count; ++i) {
+      int& pos = d_->histPos;
+      hist[pos] = samples[i];
+      hist[pos + ntaps] = samples[i];
+      pos = (pos + 1) % int(ntaps);
+      // Oldest first: hist[pos .. pos+ntaps-1].
+      if (step > 1 && (decim0 + i) % step != 0)
+        continue;
+      const float* x = hist + pos;
+      float acc = 0.0f;
+      for (size_t k = 0; k < ntaps; ++k)
+        acc += x[k] * taps[k];
+      filtered[static_cast<size_t>(i)] = acc;
+    }
+    samples = filtered.data();
   }
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   auto store = [this](float sample) {

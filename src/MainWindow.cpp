@@ -653,6 +653,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             const int count = mono.size() / int(sizeof(float));
             waterfall_->mixTxAudio(samples, count, rate, overFullScale);
           });
+  connect(tci_, &TciClient::rxFormatChanged, this, [this](const QString& text, bool readable) {
+    setTxStatus(readable ? QStringLiteral("TCI receive audio: %1.").arg(text)
+                         : QStringLiteral("TCI receive audio is %1, so nothing is decoded.").arg(text));
+  });
   connect(tci_, &TciClient::rxAudio, this, [this](int rate, const QByteArray& mono) {
     if (mono.size() < int(sizeof(float)))
       return;
@@ -5338,7 +5342,19 @@ void MainWindow::showGuide() {
        "AUDIO_START for receiver 0 and nothing else. Disconnect sends AUDIO_STOP for that socket. "
        "Auto-connect opens the last host and port when STD starts. Auto monitor stays on receive and "
        "decode. A band button may later send vfo:0,0,<Hz> and modulation:0,digu. TRX goes out only "
-       "after Tune or TX is pressed. Connect does not send START, and it does not key."},
+       "after Tune or TX is pressed. Connect does not send START, and it does not key. "
+       "Receive audio may be 16-bit, 24-bit, or 32-bit. The status line under the transmit panel names the format when audio "
+       "starts or changes, such as TCI receive audio: 32-bit float, 48000 Hz, 2 channels. STD reads "
+       "receiver 0 and ignores a second receiver sent alongside it."},
+      {"When the waterfall is full and nothing decodes",
+       "Check the PC clock first. FT8, FT4, FT2, JT65, Q65, JS8, and WSPR start on the UTC clock, and a "
+       "clock about 2 seconds off stops FT8. Compare it with time.is, or use Sync now in the Windows "
+       "Date & time settings. The DT column is the other clue: with a good clock most FT8 stations read "
+       "near 0 to 0.5. If most rows read the same large number, the clock is off. STD's own clock check "
+       "reads those decodes, so it cannot warn when nothing decodes at all. "
+       "Then turn off noise reduction (NR) and auto notch in the radio program. They treat digital tones "
+       "as noise, so the signals arrive weak and smeared. In Lyra the mode should be DIGU. RX gain on the "
+       "bottom bar changes the meter and the waterfall; it does not make FT8 decode more."},
       {"RADE",
        "Mode, RADE V1 is HF digital voice. RADE V2 is experimental and does not talk to V1. "
        "The RADE screen replaces the FT8 sequence and the Hell tape. Show columns places "

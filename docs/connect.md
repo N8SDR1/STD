@@ -26,6 +26,16 @@ modulation:0,digu
 
 or `modulation:0,digl`. That sideband command is not START, and it does not key.
 
+## Receive audio
+
+Receive audio may be 16-bit, 24-bit, or 32-bit. The status line names the format when audio starts or changes, such as `TCI receive audio: 32-bit float, 48000 Hz, 2 channels`. STD reads receiver 0 and ignores a second receiver sent alongside it.
+
+## Full waterfall, no decodes
+
+1. **Check the PC clock.** FT8, FT4, FT2, JT65, Q65, JS8, and WSPR start on the UTC clock, and a clock about 2 seconds off stops FT8. Compare it with [time.is](https://time.is), or use **Sync now** in the Windows Date & time settings. With a good clock most FT8 stations show a DT near 0 to 0.5. STD's own clock check reads the DT of decodes, so it cannot warn when nothing decodes at all.
+2. **Turn off noise reduction (NR) and auto notch in the radio program.** They treat digital tones as noise, so the signals arrive weak and smeared.
+3. **Use DIGU.** RX gain on the bottom bar changes the meter and the waterfall; it does not make FT8 decode more.
+
 ## Link to a logger
 
 Options → Log Options → Log file and logger → **Link to a logger over WSJT-X UDP** makes STD talk to a logger the way WSJT-X, JTDX, and MSHV do, on the UDP server and port set there (127.0.0.1 port 2237 to start). SDRLogger+ (Settings → Decoder Link), GridTracker, JTAlert, and Log4OM all listen for it.

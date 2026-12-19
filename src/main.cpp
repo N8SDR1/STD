@@ -10,6 +10,8 @@
 #include "MainWindow.h"
 #include "LoggerFeed.h"
 #include "HeardWatch.h"
+#include "TciClient.h"
+#include "Ft8Decode.h"
 #include "ModeProfile.h"
 #include "StatusStrip.h"
 
@@ -6345,6 +6347,96 @@ By ops fm Berbera (LK20mk); HF
         !u.startsWith(QLatin1String("https://db1.wspr.live/?query=")) ||
         !QUrl::fromPercentEncoding(u.toUtf8()).contains(QLatin1String("tx_sign = 'N8SDRDROP'")))
       return fail("WSPRnet heard-me spots were read wrong");
+  }
+  {
+    // TCI receive audio in every sample format, stereo: channel 0 is read,
+    // channel 1 is skipped. 24-bit is three little-endian bytes.
+    const float want[3] = {0.5f, -0.25f, -1.0f};
+    bool ok = true;
+    for (quint32 format : {TciClient::kInt16, TciClient::kInt24, TciClient::kInt32, TciClient::kFloat32Format}) {
+      const int bps = TciClient::bytesPerSample(format);
+      QByteArray raw(3 * 2 * bps, '\x7f');
+      for (int i = 0; i < 3; ++i) {
+        char* p = raw.data() + i * 2 * bps;
+        if (format == TciClient::kFloat32Format) {
+          std::memcpy(p, &want[i], 4);
+        } else {
+          const double full = format == TciClient::kInt16 ? 32768.0 : format == TciClient::kInt24 ? 8388608.0 : 2147483648.0;
+          const qint64 v = qint64(double(want[i]) * full);
+          for (int b = 0; b < bps; ++b)
+            p[b] = char((v >> (8 * b)) & 0xff);
+        }
+      }
+      float got[3] = {9.0f, 9.0f, 9.0f};
+      ok = ok && TciClient::decodeChannel0(format, raw.constData(), 3, 2, got);
+      for (int i = 0; i < 3; ++i)
+        ok = ok && std::fabs(got[i] - want[i]) < 1.0e-6f;
+    }
+    float none = 0.0f;
+    if (!ok || TciClient::bytesPerSample(7) != 0 || TciClient::decodeChannel0(7, "abcd", 1, 1, &none) ||
+        !TciClient::describeFormat(TciClient::kInt24, 48000, 2).startsWith(QLatin1String("24-bit, 48000 Hz, 2 channels")))
+      return fail("TCI audio sample formats were read wrong");
+    // 24-bit in 32-bit words, low- and left-justified, stereo.
+    const qint32 low[2] = {qint32(0.5 * 8388608.0), 0};
+    const qint32 left[2] = {qint32(0.5 * 2147483648.0), 0};
+    float a = 0.0f;
+    float b = 0.0f;
+    if (TciClient::containerBytes(TciClient::kInt24, 8, 2) != 4 || TciClient::containerBytes(TciClient::kInt24, 6, 2) != 3 ||
+        !TciClient::decodeChannel0(TciClient::kInt24, reinterpret_cast<const char*>(low), 1, 2, &a, 4) ||
+        !TciClient::decodeChannel0(TciClient::kInt24, reinterpret_cast<const char*>(left), 1, 2, &b, 4) ||
+        std::fabs(a - 0.5f) > 1.0e-6f || std::fabs(b - 0.5f) > 1.0e-6f)
+      return fail("TCI 24-bit audio in 32-bit words was read wrong");
+    // Receiver 0 stereo float frames are passed on; receiver 1 frames
+    // arriving alongside are dropped. A server whose only receiver is
+    // numbered 1 is still heard.
+    TciClient rec;
+    int passed = 0;
+    bool right = true;
+    float expect = 0.25f;
+    auto take = [&](int, const QByteArray& mono) {
+      passed += mono.size() / int(sizeof(float));
+      right = right && reinterpret_cast<const float*>(mono.constData())[0] == expect;
+    };
+    QObject::connect(&rec, &TciClient::rxAudio, take);
+    auto tciFrame = [](quint32 receiver, float value) {
+      QByteArray f(64 + 2048 * 2 * 4, '\0');
+      const quint32 head[8] = {receiver, 48000u, TciClient::kFloat32Format, 0u, 0u, 4096u, 1u, 2u};
+      for (int i = 0; i < 8; ++i)
+        qToLittleEndian<quint32>(head[i], f.data() + 4 * i);
+      for (int i = 0; i < 4096; ++i)
+        qToLittleEndian<float>(value, f.data() + 64 + 4 * i);
+      return f;
+    };
+    for (int i = 0; i < 3; ++i) {
+      rec.feedBinaryForTest(tciFrame(0, 0.25f));
+      rec.feedBinaryForTest(tciFrame(1, 0.75f));
+    }
+    TciClient only;
+    QObject::connect(&only, &TciClient::rxAudio, take);
+    const int fromBoth = passed;
+    expect = 0.75f;
+    only.feedBinaryForTest(tciFrame(1, 0.75f));
+    if (fromBoth != 3 * 2048 || passed != 4 * 2048 || !right)
+      return fail("TCI receiver filter is wrong");
+  }
+  {
+    // FT8's cut from 48 kHz to 12 kHz is low-passed first: 1500 Hz passes,
+    // and 10500 Hz, which would fold onto 1500 Hz, is gone.
+    const std::vector<float> taps = Ft8Decode::antiAliasTaps(48000);
+    auto gainDb = [&taps](double hz) {
+      double re = 0.0, im = 0.0;
+      for (size_t k = 0; k < taps.size(); ++k) {
+        re += taps[k] * std::cos(2.0 * 3.14159265358979323846 * hz / 48000.0 * double(k));
+        im -= taps[k] * std::sin(2.0 * 3.14159265358979323846 * hz / 48000.0 * double(k));
+      }
+      return 20.0 * std::log10(std::max(1e-12, std::sqrt(re * re + im * im)));
+    };
+    const double pass = gainDb(1500.0);
+    const double edge = gainDb(4500.0);
+    const double fold = gainDb(10500.0);
+    qInfo("FT8 anti-alias: 1500 Hz %.2f dB, 4500 Hz %.2f dB, 10500 Hz %.1f dB", pass, edge, fold);
+    if (!Ft8Decode::antiAliasTaps(12000).empty() || std::fabs(pass) > 0.1 || std::fabs(edge) > 0.5 || fold > -70.0)
+      return fail("FT8 audio is not low-passed before the cut to 12 kHz");
   }
   qInfo("STD self-test ok");
   return 0;
