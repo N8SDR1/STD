@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Ft8Decode.h"
+#include "SignalCount.h"
 
 #include "ft8/ft8_api.h"
 
@@ -305,6 +306,10 @@ public:
                 take, this);
         continue;
       }
+      // The decoder takes tones out of the samples, so count first. Stages 2
+      // and 3 are the same period again.
+      if (onSignals && (job.id3dec == 1 || job.id3dec == 100))
+        onSignals(countSignals(job.samples.data(), realCount, kAudioRate, job.lowHz, job.highHz));
       decode(session, job.samples.data(), realCount, job.lowHz, job.highHz, job.rxHz, job.txHz,
              job.depth, job.ap, job.id3dec, stamp.constData(), take, this);
     }
@@ -321,6 +326,7 @@ public:
   }
 
   std::function<void(const Hit&)> onHit;
+  std::function<void(int)> onSignals;
 
 private:
 
@@ -388,6 +394,7 @@ Ft8Decode::Ft8Decode(QObject* parent) : QObject(parent), d_(new Private) {
                       hit.bitErrors, hit.eye);
     emit decoded(hit.time, hit.db, hit.dt, hit.message, hit.freqHz);
   };
+  d_->worker.onSignals = [this](int count) { emit periodSignals(count); };
   connect(&d_->timer, &QTimer::timeout, this, [this] { poll(); });
   d_->timer.start(50);
 }

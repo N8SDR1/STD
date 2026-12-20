@@ -3,6 +3,7 @@
 
 #include "DigitalMode.h"
 #include "StatusStrip.h"
+#include "TimeCheck.h"
 #include "sstv/SstvModem.h"
 
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QEvent>
 #include <QTimer>
 
 namespace {
@@ -389,6 +391,8 @@ StatusStrip::StatusStrip(QWidget* parent) : QWidget(parent) {
   auto* clockOff = new QLabel(this);
   clockOff->setObjectName(QStringLiteral("clockOff"));
   clockOff->setFont(monoFont(12));
+  clockOff->setCursor(Qt::PointingHandCursor);
+  clockOff->installEventFilter(this);
   clockOff->hide();
   layout->addWidget(clockOff);
   layout->addWidget(separator());
@@ -706,7 +710,15 @@ void StatusStrip::setTxHot(bool hot) {
     label->setVisible(hot);
 }
 
-void StatusStrip::setClockOff(bool off, double seconds, const QString& mode, int decodes) {
+bool StatusStrip::eventFilter(QObject* watched, QEvent* event) {
+  if (event->type() == QEvent::MouseButtonRelease && watched->objectName() == QLatin1String("clockOff")) {
+    emit clockClicked();
+    return true;
+  }
+  return QWidget::eventFilter(watched, event);
+}
+
+void StatusStrip::setClockOff(bool off, double seconds, const QString& mode, int decodes, const QString& server) {
   QLabel* label = labeled(this, "clockOff");
   if (!label)
     return;
@@ -714,12 +726,22 @@ void StatusStrip::setClockOff(bool off, double seconds, const QString& mode, int
   if (!off)
     return;
   const bool fast = seconds > 0;
-  label->setText(QStringLiteral("Clock %1 s %2").arg(std::fabs(seconds), 0, 'f', 1).arg(fast ? QLatin1String("fast") : QLatin1String("slow")));
+  label->setText(QStringLiteral("Clock %1 %2").arg(TimeCheck::amount(seconds), fast ? QLatin1String("fast") : QLatin1String("slow")));
+  if (!server.isEmpty()) {
+    label->setToolTip(QStringLiteral(
+        "The time server %1 says this PC's clock is %2 %3. %4 starts on the UTC clock, and with the clock about "
+        "2 s off FT8 decodes nothing even with a full waterfall. "
+        "Sync it with Windows time (Settings → Time → Sync now), Meinberg NTP, or BktTimeSync. "
+        "Click to check again. STD does not change the clock. This does not key.")
+                          .arg(server, TimeCheck::amount(seconds),
+                               fast ? QStringLiteral("fast") : QStringLiteral("slow"), mode));
+    return;
+  }
   label->setToolTip(QStringLiteral(
       "The middle of the last %1 %2 decodes is %3 s %4, so this PC's clock looks %5 s %6. "
       "%2 needs the clock within about %7 s or replies are missed and your signal is late or early. "
       "Sync it with Windows time (Settings → Time → Sync now), Meinberg NTP, or BktTimeSync. "
-      "STD does not change the clock. This does not key.")
+      "Click to check it against a time server. STD does not change the clock. This does not key.")
                          .arg(decodes)
                          .arg(mode)
                          .arg(std::fabs(seconds), 0, 'f', 1)

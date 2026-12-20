@@ -1021,6 +1021,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             refreshDecodes();
           },
           Qt::QueuedConnection);
+  setupTimeCheck();
   if (waterfall_) {
     ft8_->setSpot(waterfall_->rxHz(), waterfall_->txHz());
     connect(waterfall_, &WaterfallWidget::frequenciesChanged, ft8_, &Ft8Decode::setSpot);
@@ -1518,6 +1519,22 @@ void MainWindow::noteSpot(const QString& call, const DxSpot& spot) {
   hot_->noteSpot(call, where, when, spot.metres, mode, mode.isEmpty() ? 0 : spotDialHz(spot, mode));
 }
 
+namespace {
+// Modes that start on the UTC clock. The others do not care what time it is.
+bool clockMode(const QString& mode) {
+  for (const char* start : {"FT", "JT65", "Q65", "JS8", "WSPR", "MSK"})
+    if (mode.startsWith(QLatin1String(start), Qt::CaseInsensitive))
+      return true;
+  return false;
+}
+
+// How far off the clock may be in a mode before STD says so.
+double clockLimit(const QString& mode) {
+  const double limit = ClockCheck::limitFor(mode);
+  return limit > 0.0 ? limit : 1.0;
+}
+}  // namespace
+
 void MainWindow::noteClock(const QString& time, const QString& dt) {
   const QString mode = profile_ ? profile_->digitalMode() : QString();
   bool ok = false;
@@ -1537,16 +1554,128 @@ void MainWindow::noteClock(const QString& time, const QString& dt) {
                     .arg(clock_.offset() > 0 ? QStringLiteral("fast") : QStringLiteral("slow")));
   else if (!off && wasOff)
     setTxStatus(QStringLiteral("Clock check: the %1 decodes look on time again.").arg(mode));
+  // Decodes that have come right outrank an older answer from a server.
+  if (now == ClockCheck::State::Ok && was != ClockCheck::State::Ok && time_ && time_->known() &&
+      std::fabs(time_->seconds()) >= clockLimit(mode))
+    time_->forget();
   showClock();
 }
 
 void MainWindow::showClock() {
   if (!statusStrip_)
     return;
+  const QString mode = profile_ ? profile_->digitalMode() : QString();
+  const bool byServer = time_ && time_->known() && clockMode(mode) && std::fabs(time_->seconds()) >= clockLimit(mode);
+  if (clockMoved_) {
+    if (byServer && !clockMoved_->isActive())
+      clockMoved_->start();
+    else if (!byServer)
+      clockMoved_->stop();
+  }
+  if (byServer) {
+    statusStrip_->setClockOff(true, time_->seconds(), mode, 0, time_->server());
+    return;
+  }
   const ClockCheck::State s = clock_.state();
   const bool off = s == ClockCheck::State::Fast || s == ClockCheck::State::Slow;
-  statusStrip_->setClockOff(off, clock_.offset(), profile_ ? profile_->digitalMode() : QString(),
-                            clock_.samples());
+  statusStrip_->setClockOff(off, clock_.offset(), mode, clock_.samples());
+}
+
+void MainWindow::setupTimeCheck() {
+  time_ = new TimeCheck(this);
+  connect(time_, &TimeCheck::finished, this, &MainWindow::timeAnswered);
+  if (statusStrip_)
+    connect(statusStrip_, &StatusStrip::clockClicked, this, [this] { askTime(TimeAsk::Operator); });
+  // Local only: the warning goes away by itself once the clock is synced.
+  clockMoved_ = new QTimer(this);
+  clockMoved_->setInterval(3000);
+  connect(clockMoved_, &QTimer::timeout, this, [this] {
+    const qint64 moved = QDateTime::currentMSecsSinceEpoch() - clockWallMs_ - clockSince_.elapsed();
+    if (std::llabs(moved) >= 300)
+      askTime(TimeAsk::ClockMoved);
+  });
+  connect(ft8_, &Ft8Decode::periodSignals, this,
+          [this](int count) {
+            if (!profile_ || profile_->digitalMode() != QLatin1String("FT8") || txKeySent_)
+              return;
+            noDecode_.period(count, QDateTime::currentMSecsSinceEpoch());
+            if (noDecode_.take())
+              askTime(TimeAsk::NoDecodes);
+          },
+          Qt::QueuedConnection);
+  connect(ft8_, &Ft8Decode::decoded, this, [this] { noDecode_.decoded(); }, Qt::QueuedConnection);
+  // Once, when STD opens. Nothing after that runs on a schedule.
+  if (!qEnvironmentVariableIsSet("STD_SELFTEST"))
+    QTimer::singleShot(4000, this, [this] { askTime(TimeAsk::Startup); });
+}
+
+void MainWindow::askTime(TimeAsk why) {
+  if (!time_)
+    return;
+  // An operator's click is answered even when a quieter check got there first.
+  if (!time_->busy() || why == TimeAsk::Operator)
+    timeAsk_ = why;
+  if (why != TimeAsk::Operator && (!TimeCheck::enabled() || qEnvironmentVariableIsSet("STD_SELFTEST"))) {
+    if (why == TimeAsk::NoDecodes) {
+      timeAsk_ = why;
+      timeAnswered(false);
+    } else if (why == TimeAsk::ClockMoved) {
+      time_->forget();
+      showClock();
+    }
+    return;
+  }
+  if (why == TimeAsk::Operator)
+    setTxStatus(QStringLiteral("Clock check: asking a time server…"));
+  time_->start();
+}
+
+void MainWindow::timeAnswered(bool ok) {
+  const TimeAsk why = timeAsk_;
+  clockSince_.start();
+  clockWallMs_ = QDateTime::currentMSecsSinceEpoch();
+  // A fresh look at a clock that was just set: the old decodes are stale.
+  if (why == TimeAsk::ClockMoved) {
+    clock_.reset();
+    // The clock was set, so the last answer no longer holds.
+    if (!ok)
+      time_->forget();
+  }
+  showClock();
+  const QString mode = profile_ ? profile_->digitalMode() : QString();
+  const double off = time_->seconds();
+  if (ok && clockMode(mode) && std::fabs(off) >= clockLimit(mode)) {
+    setTxStatus(QStringLiteral("Clock check: %1 says this PC's clock is %2 %3. Sync it in the Windows Date & time "
+                               "settings; STD does not change it. Nothing was keyed.")
+                    .arg(time_->server(), TimeCheck::amount(off),
+                         off > 0 ? QStringLiteral("fast") : QStringLiteral("slow")));
+    return;
+  }
+  switch (why) {
+    case TimeAsk::Startup:
+      // The network may not be up yet when STD starts with Windows.
+      if (!ok && TimeCheck::enabled() && !timeRetried_) {
+        timeRetried_ = true;
+        QTimer::singleShot(60000, this, [this] { askTime(TimeAsk::Startup); });
+      }
+      break;
+    case TimeAsk::NoDecodes:
+      setTxStatus(ok ? QStringLiteral("FT8 signals are showing but nothing decodes. This PC's clock is right, so turn "
+                                      "off NR and auto notch in the radio program and check that it is on DIGU.")
+                     : QStringLiteral("FT8 signals are showing but nothing decodes. Check this PC's clock at time.is, "
+                                      "then turn off NR and auto notch in the radio program."));
+      break;
+    case TimeAsk::Operator:
+    case TimeAsk::ClockMoved:
+      if (!ok)
+        setTxStatus(QStringLiteral("Clock check: no time server gave a clear answer. Compare the clock with time.is."));
+      else if (std::fabs(off) < 0.1)
+        setTxStatus(QStringLiteral("Clock check: this PC's clock is right, within 0.1 s."));
+      else
+        setTxStatus(QStringLiteral("Clock check: this PC's clock is %1 %2.")
+                        .arg(TimeCheck::amount(off), off > 0 ? QStringLiteral("fast") : QStringLiteral("slow")));
+      break;
+  }
 }
 
 qint64 MainWindow::spotDialHz(const DxSpot& spot, const QString& mode) const {
@@ -4149,7 +4278,8 @@ void MainWindow::buildMenus() {
 
   auto* timeSync = optionsMenu->addAction(QStringLiteral("Time Synchronization"));
   timeSync->setObjectName(QStringLiteral("timeSync"));
-  timeSync->setToolTip(QStringLiteral("Calibrate the period clock. Does not key."));
+  timeSync->setToolTip(QStringLiteral(
+      "Check this PC's clock with a time server, and calibrate the period clock. Does not key."));
   connect(timeSync, &QAction::triggered, this, [this] { openTimeDialog(); });
 
   auto* macrosEdit = optionsMenu->addAction(QStringLiteral("Macros"));
@@ -5018,6 +5148,7 @@ void MainWindow::activateDigitalMode(const QString& modeName) {
   if (statusStrip_)
     statusStrip_->setDigitalMode(modeName);
   clock_.reset();
+  noDecode_.reset();
   showClock();
   showKeyboardReceive(modeName);
   const bool rtty = rttyMode(modeName);
@@ -5350,8 +5481,8 @@ void MainWindow::showGuide() {
        "Check the PC clock first. FT8, FT4, FT2, JT65, Q65, JS8, and WSPR start on the UTC clock, and a "
        "clock about 2 seconds off stops FT8. Compare it with time.is, or use Sync now in the Windows "
        "Date & time settings. The DT column is the other clue: with a good clock most FT8 stations read "
-       "near 0 to 0.5. If most rows read the same large number, the clock is off. STD's own clock check "
-       "reads those decodes, so it cannot warn when nothing decodes at all. "
+       "near 0 to 0.5. If most rows read the same large number, the clock is off. STD asks a time "
+       "server when it starts and shows Clock 3.5 s fast on the status bar when the PC clock is off. "
        "Then turn off noise reduction (NR) and auto notch in the radio program. They treat digital tones "
        "as noise, so the signals arrive weak and smeared. In Lyra the mode should be DIGU. RX gain on the "
        "bottom bar changes the meter and the waterfall; it does not make FT8 decode more."},
@@ -5895,7 +6026,8 @@ void MainWindow::showGuide() {
       {"Who heard me",
        "Options → Network Configuration → Show who heard me (PSK Reporter), off until ticked, puts a chip on the status bar: HEARD, the number of stations that reported hearing your callsign (from Options → User) in the last 15 minutes on the band you are on, and the farthest of them, for example \"HEARD 23 · 20m · best VK3XX 16400 km\". In WSPR the reports come from WSPRnet instead (read through wspr.live), because WSPR receivers send their spots there and few send them to PSK Reporter; WSPR looks back 30 minutes, since you transmit only one period in several, and a spot reaches WSPRnet a few minutes after the period ends. It is green when someone heard you and grey when nobody has. Click it for the list, farthest first: call, country (blank for WSPRnet), band, mode, the SNR they heard you at, distance, and time. STD asks every five minutes, as PSK Reporter asks, and only while you have transmitted in the last half hour; listening sends nothing. Changing to or from WSPR clears the list and asks the other source. Changing band redraws the chip at once for the new band, and the Need column with it. It does not key."},
       {"Clock check",
-       "The clock check watches the DT of the FT8, FT4, and FT2 decodes. When the middle of the last few minutes of them is off by more than 1 s in FT8, 0.5 s in FT4, or 0.3 s in FT2, the status bar shows Clock 1.3 s fast (or slow) and the status line says so once. It needs eight decodes from two periods, and a few stations far off do not move it. STD does not change the clock: sync it with Windows time, Meinberg NTP, or BktTimeSync. It does not key."},
+       "STD checks this PC's clock two ways. When it starts, it asks a time server (time.cloudflare.com, and time.windows.com as a second opinion or a fallback) and shows Clock 3.5 s fast (or slow) on the status bar when the clock is off by more than 1 s, or 0.5 s in FT4 and 0.3 s in FT2. That works with no decodes at all. It asks again only when FT8 signals show on the waterfall for about 2 minutes and nothing decodes; if the clock is right, the status line says to look at NR, auto notch, and DIGU instead. Click the chip to check again; it also clears by itself a few seconds after the clock is synced. Nothing about the station is sent. Options → Time Synchronization has the switch, Check now, and the last result. "
+       "The other way watches the DT of the FT8, FT4, and FT2 decodes. When the middle of the last few minutes of them is off by more than 1 s in FT8, 0.5 s in FT4, or 0.3 s in FT2, the status bar shows Clock 1.3 s fast (or slow) and the status line says so once. It needs eight decodes from two periods, and a few stations far off do not move it. STD does not change the clock: sync it with Windows time, Meinberg NTP, or BktTimeSync. It does not key."},
       {"QRV",
        "Options → Network Configuration → QRV is Off until On is selected. On tells qrvsdr.cc that this station is QRV: the callsign from Options → User, the band, and the Mode menu (FT8 stays FT8). It posts only while the radio is connected and a callsign is set in Options → User (the QRV board window says so when it is not), about every 25 seconds, and sends QRT when you turn it off, disconnect, or quit. Share exact frequency is off until ticked; off, the board shows the band only. The optional note is 40 characters, and the server drops links and mentions. Options → QRV board lists who is on: call, app, band, mode, and Hz when a station shared it. Q65A is posted as Q65 and SSTV as SSTV. RADE, WEFAX-576, and Q65B are not on the board. The first post waits for the dial the radio reports. A band or mode change posts again after about 10 seconds, never sooner than 15 seconds after the last post; if the board says too soon, STD posts again shortly, and the QRV board window shows why a post was refused. STD_QRV_DEBUG=1 writes each QRV step to qrv-debug.log in %APPDATA%\\N8SDR\\STD for a fault report. The callsign is not asked for again. It does not key, and START is never sent."},
       {"Fox and Hound",
@@ -10792,6 +10924,38 @@ void MainWindow::openTimeDialog() {
       QStringLiteral("The offset moves the decode period. Opening the Windows clock or time.is does not key."),
       &dialog);
   note->setWordWrap(true);
+  auto* check = new QCheckBox(QStringLiteral("Check this PC's clock with a time server when STD starts"), &dialog);
+  check->setObjectName(QStringLiteral("internetTimeCheck"));
+  check->setChecked(TimeCheck::enabled());
+  check->setToolTip(QStringLiteral(
+      "Asks time.cloudflare.com, then time.windows.com if needed, what time it is. Once at start, and again only when "
+      "FT8 signals show for about 2 minutes and nothing decodes. Nothing about the station is sent. STD never sets the "
+      "clock. Does not key."));
+  auto* result = new QLabel(&dialog);
+  result->setObjectName(QStringLiteral("timeCheckResult"));
+  result->setWordWrap(true);
+  auto showResult = [this, result](bool answered) {
+    if (!answered)
+      result->setText(QStringLiteral("No time server gave a clear answer."));
+    else if (!time_ || !time_->known())
+      result->setText(QStringLiteral("Not checked yet."));
+    else if (std::fabs(time_->seconds()) < 0.1)
+      result->setText(QStringLiteral("This PC's clock is right, within 0.1 s (%1).").arg(time_->server()));
+    else
+      result->setText(QStringLiteral("This PC's clock is %1 %2 (%3).")
+                          .arg(TimeCheck::amount(time_->seconds()),
+                               time_->seconds() > 0 ? QStringLiteral("fast") : QStringLiteral("slow"), time_->server()));
+  };
+  showResult(true);
+  auto* checkNow = new QPushButton(QStringLiteral("Check now"), &dialog);
+  checkNow->setObjectName(QStringLiteral("timeCheckNow"));
+  if (time_) {
+    connect(checkNow, &QPushButton::clicked, &dialog, [this, result] {
+      result->setText(QStringLiteral("Asking a time server…"));
+      askTime(TimeAsk::Operator);
+    });
+    connect(time_, &TimeCheck::finished, &dialog, showResult);
+  }
   auto* windows = new QPushButton(QStringLiteral("Open Windows time settings"), &dialog);
   auto* online = new QPushButton(QStringLiteral("Check time online"), &dialog);
   connect(windows, &QPushButton::clicked, &dialog, [] {
@@ -10808,7 +10972,12 @@ void MainWindow::openTimeDialog() {
   buttons->addStretch(1);
   buttons->addWidget(ok);
   buttons->addWidget(cancel);
+  auto* checkRow = new QHBoxLayout;
+  checkRow->addWidget(result, 1);
+  checkRow->addWidget(checkNow);
   auto* layout = new QVBoxLayout(&dialog);
+  layout->addWidget(check);
+  layout->addLayout(checkRow);
   layout->addLayout(form);
   layout->addWidget(note);
   layout->addLayout(buttons);
@@ -10818,6 +10987,7 @@ void MainWindow::openTimeDialog() {
     return;
   QSettings store;
   store.setValue(QStringLiteral("dx/clockOffsetMs"), offset->value());
+  TimeCheck::setEnabled(check->isChecked());
   applyDxOptions();
 }
 

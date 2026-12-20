@@ -32,7 +32,7 @@ Receive audio may be 16-bit, 24-bit, or 32-bit. The status line names the format
 
 ## Full waterfall, no decodes
 
-1. **Check the PC clock.** FT8, FT4, FT2, JT65, Q65, JS8, and WSPR start on the UTC clock, and a clock about 2 seconds off stops FT8. Compare it with [time.is](https://time.is), or use **Sync now** in the Windows Date & time settings. With a good clock most FT8 stations show a DT near 0 to 0.5. STD's own clock check reads the DT of decodes, so it cannot warn when nothing decodes at all.
+1. **Check the PC clock.** FT8, FT4, FT2, JT65, Q65, JS8, and WSPR start on the UTC clock, and a clock about 2 seconds off stops FT8. Compare it with [time.is](https://time.is), or use **Sync now** in the Windows Date & time settings. With a good clock most FT8 stations show a DT near 0 to 0.5. STD asks a time server when it starts and shows **Clock 3.5 s fast** on the status bar when the PC clock is off.
 2. **Turn off noise reduction (NR) and auto notch in the radio program.** They treat digital tones as noise, so the signals arrive weak and smeared.
 3. **Use DIGU.** RX gain on the bottom bar changes the meter and the waterfall; it does not make FT8 decode more.
 

@@ -12,6 +12,8 @@
 #include "HeardWatch.h"
 #include "TciClient.h"
 #include "Ft8Decode.h"
+#include "TimeCheck.h"
+#include "SignalCount.h"
 #include "ModeProfile.h"
 #include "StatusStrip.h"
 
@@ -80,6 +82,7 @@
 #include <QtEndian>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QUdpSocket>
 #include <QDir>
 #include <QTimeZone>
 #include <QFile>
@@ -6133,6 +6136,197 @@ By ops fm Berbera (LK20mk); HF
     strip.setClockOff(false, 0.0, QStringLiteral("FT8"), 12);
     if (!shown || !clockChip->isHidden())
       return fail("the status bar clock chip does not show a slow clock or hide again");
+    int clicks = 0;
+    QObject::connect(&strip, &StatusStrip::clockClicked, [&clicks] { ++clicks; });
+    strip.setClockOff(true, 3.5, QStringLiteral("FT8"), 0, QStringLiteral("time.example"));
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(2, 2), QPointF(2, 2), Qt::LeftButton, Qt::NoButton,
+                        Qt::NoModifier);
+    QCoreApplication::sendEvent(clockChip, &release);
+    if (clicks != 1 || clockChip->text() != QLatin1String("Clock 3.5 s fast") ||
+        !clockChip->toolTip().contains(QLatin1String("time.example")))
+      return fail("the status bar clock chip does not show a time server's answer or take a click");
+  }
+  // Internet time check, against time servers made up on this PC.
+  {
+    struct FakeServer {
+      QUdpSocket socket;
+      double aheadMs = 0.0;
+      bool wrongCookie = false;
+      int asked = 0;
+    };
+    auto put = [](char* at, double unixMs) {
+      const double secs = std::floor(unixMs / 1000.0);
+      qToBigEndian<quint32>(quint32(qint64(secs) + 2208988800LL), at);
+      qToBigEndian<quint32>(quint32((unixMs / 1000.0 - secs) * 4294967296.0), at + 4);
+    };
+    auto reply = [&put](const QByteArray& ask, double unixMs, bool wrongCookie) {
+      QByteArray a(48, '\0');
+      a[0] = char(0x24);
+      a[1] = 2;
+      std::memcpy(a.data() + 24, ask.constData() + 40, 8);
+      if (wrongCookie)
+        a[30] = char(a[30] ^ 0x55);
+      put(a.data() + 32, unixMs);
+      put(a.data() + 40, unixMs);
+      return a;
+    };
+    auto serve = [&reply](FakeServer& s) {
+      if (!s.socket.bind(QHostAddress::LocalHost, 0))
+        return false;
+      QObject::connect(&s.socket, &QUdpSocket::readyRead, [&s, &reply] {
+        while (s.socket.hasPendingDatagrams()) {
+          QByteArray ask(int(s.socket.pendingDatagramSize()), '\0');
+          QHostAddress from;
+          quint16 port = 0;
+          s.socket.readDatagram(ask.data(), ask.size(), &from, &port);
+          ++s.asked;
+          if (ask.size() == 48)
+            s.socket.writeDatagram(reply(ask, double(QDateTime::currentMSecsSinceEpoch()) + s.aheadMs, s.wrongCookie),
+                                   from, port);
+        }
+      });
+      return true;
+    };
+    // Runs one check. Returns ok, and the seconds this PC is fast.
+    auto run = [](const QList<quint16>& ports, double* secs) {
+      TimeCheck check;
+      QList<QPair<QString, quint16>> servers;
+      for (quint16 port : ports)
+        servers.push_back({QStringLiteral("127.0.0.1"), port});
+      check.setServersForTest(servers, 400);
+      QEventLoop wait;
+      bool ok = false;
+      QObject::connect(&check, &TimeCheck::finished, &wait, [&](bool good) {
+        ok = good;
+        wait.quit();
+      });
+      QTimer::singleShot(5000, &wait, &QEventLoop::quit);
+      check.start();
+      wait.exec();
+      *secs = check.seconds();
+      return ok && check.known() && !check.busy();
+    };
+    FakeServer right, behind, behindToo, forged;
+    behind.aheadMs = -3500.0;
+    behindToo.aheadMs = -3450.0;
+    forged.aheadMs = -3500.0;
+    forged.wrongCookie = true;
+    if (!serve(right) || !serve(behind) || !serve(behindToo) || !serve(forged))
+      return fail("the self-test could not open a local time server");
+    QUdpSocket closed;
+    closed.bind(QHostAddress::LocalHost, 0);
+    const quint16 dead = closed.localPort();
+    const quint16 okPort = right.socket.localPort();
+    const quint16 offPort = behind.socket.localPort();
+    double s1 = 9, s2 = 9, s3 = 9, s4 = 9, s5 = 9, s6 = 9;
+    const bool good = run({okPort, offPort}, &s1) && std::fabs(s1) < 0.1 && behind.asked == 0;
+    const bool fast = run({offPort, behindToo.socket.localPort()}, &s2) && std::fabs(s2 - 3.45) < 0.1;
+    const bool split = !run({offPort, okPort}, &s3);
+    const bool fallback = run({dead, okPort}, &s4) && std::fabs(s4) < 0.1;
+    const bool alone = run({offPort, dead}, &s5) && std::fabs(s5 - 3.5) < 0.1;
+    const bool refused = !run({forged.socket.localPort(), dead}, &s6);
+    // The answer itself: 40 ms of travel is split evenly, and the seconds
+    // wrap in 2036.
+    const QByteArray ask = TimeCheck::request(77);
+    double direct = 9.0, wrapped = 9.0, junk = 9.0;
+    const qint64 wall = 1766000000000LL;
+    const qint64 later = 2100000000000LL;
+    QByteArray unset = reply(ask, double(wall), false);
+    unset[0] = char(0xe4);
+    const bool read = TimeCheck::readAnswer(reply(ask, double(wall) - 3020.0, false), 77, wall, 40.0, &direct) &&
+                      std::fabs(direct - 3.0) < 0.001 &&
+                      TimeCheck::readAnswer(reply(ask, double(later) + 2000.0, false), 77, later, 0.0, &wrapped) &&
+                      std::fabs(wrapped + 2.0) < 0.001 && !TimeCheck::readAnswer(unset, 77, wall, 40.0, &junk) &&
+                      !TimeCheck::readAnswer(reply(ask, double(wall), false), 78, wall, 40.0, &junk) &&
+                      !TimeCheck::readAnswer(reply(ask, double(wall), false), 77, wall, 1500.0, &junk) &&
+                      !TimeCheck::readAnswer(ask, 77, wall, 40.0, &junk) && !TimeCheck::readAnswer("x", 77, wall, 1.0, &junk);
+    const bool words = TimeCheck::amount(-3.46) == QLatin1String("3.5 s") &&
+                       TimeCheck::amount(720) == QLatin1String("12 min") &&
+                       TimeCheck::amount(3600.0 * 5) == QLatin1String("5 h") &&
+                       TimeCheck::amount(86400.0 * 3) == QLatin1String("3 days");
+    if (!good || !fast || !split || !fallback || !alone || !refused || !read || !words) {
+      qCritical("time check good %d (%.2f) fast %d (%.2f) split %d fallback %d (%.2f) alone %d (%.2f) refused %d "
+                "read %d (%.3f %.3f) words %d",
+                good, s1, fast, s2, split, fallback, s4, alone, s5, refused, read, direct, wrapped, words);
+      return fail("the internet time check misread a time server");
+    }
+    if (qEnvironmentVariableIsSet("STD_TIMECHECK_LIVE")) {
+      TimeCheck live;
+      QEventLoop wait;
+      QObject::connect(&live, &TimeCheck::finished, &wait, [&](bool ok) {
+        qInfo("live time check ok %d: PC %+.3f s by %s", ok, live.seconds(), qPrintable(live.server()));
+        wait.quit();
+      });
+      live.start();
+      wait.exec();
+    }
+  }
+  // Signals on the band with nothing decoding.
+  {
+    const int n = 141696;
+    auto audio = [n](const std::vector<double>& tonesHz, double noise) {
+      std::vector<double> x(static_cast<size_t>(n));
+      quint32 seed = 12345;
+      auto next = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return double(seed >> 8) / 8388608.0 - 1.0;
+      };
+      std::vector<double> phase(tonesHz.size(), 0.0);
+      std::vector<int> tone(tonesHz.size(), 0);
+      for (int i = 0; i < n; ++i) {
+        double v = 0.0;
+        for (int k = 0; k < 4; ++k)
+          v += next() * noise;
+        for (size_t t = 0; t < tonesHz.size(); ++t) {
+          if (i % 1920 == 0)
+            tone[t] = int((next() + 1.0) * 3.999);
+          phase[t] += 2.0 * 3.14159265358979323846 * (tonesHz[t] + 6.25 * tone[t]) / 12000.0;
+          v += 0.01 * std::sin(phase[t]);
+        }
+        x[size_t(i)] = v;
+      }
+      return x;
+    };
+    const std::vector<double> band = audio({500, 900, 1300, 1700, 2200}, 0.01);
+    std::vector<double> quiet = band;
+    for (double& v : quiet)
+      v *= 1.0e-4;
+    const std::vector<double> empty = audio({}, 0.01);
+    const std::vector<double> none(static_cast<size_t>(n), 0.0);
+    const int five = countSignals(band.data(), n, 12000, 200, 3000);
+    const int faint = countSignals(quiet.data(), n, 12000, 200, 3000);
+    const int hiss = countSignals(empty.data(), n, 12000, 200, 3000);
+    const int silent = countSignals(none.data(), n, 12000, 200, 3000);
+    if (five != 5 || faint != 5 || hiss > 2 || silent != 0) {
+      qCritical("signals %d faint %d hiss %d silent %d", five, faint, hiss, silent);
+      return fail("FT8 signals on the band were miscounted");
+    }
+    // Eight whole periods with signals and one stray decode: say so once.
+    NoDecodeWatch watch;
+    int told = 0;
+    int toldAt = 0;
+    for (int p = 1; p <= 20; ++p) {
+      watch.period(9, qint64(p) * 15000);
+      if (p == 3)
+        watch.decoded();
+      if (watch.take()) {
+        ++told;
+        toldAt = p;
+      }
+    }
+    NoDecodeWatch decoding;
+    NoDecodeWatch dead;
+    bool wrong = false;
+    for (int p = 1; p <= 20; ++p) {
+      decoding.period(9, qint64(p) * 15000);
+      decoding.decoded();
+      dead.period(1, qint64(p) * 15000);
+      wrong = wrong || decoding.take() || dead.take();
+    }
+    if (told != 1 || toldAt != 9 || wrong) {
+      qCritical("no-decode watch told %d at %d wrong %d", told, toldAt, wrong);
+      return fail("the watch for signals that do not decode is wrong");
+    }
   }
   // Needed stations: AD1C entities, the ADIF index, and the Need column.
   {

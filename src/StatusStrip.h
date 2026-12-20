@@ -21,9 +21,10 @@ public:
   void setRadio(bool connected, const QString& line);
   // Shows "TX gain is too hot" beside the TX gain. Does not change it and does not key.
   void setTxHot(bool hot);
-  // The clock chip: hidden unless the FT decodes say this PC's clock is off.
-  // seconds > 0 is fast. mode names the mode the DTs came from.
-  void setClockOff(bool off, double seconds, const QString& mode, int decodes);
+  // The clock chip: hidden unless this PC's clock is off. seconds > 0 is
+  // fast. server names the time server that said so; when it is empty the
+  // DTs of that many decodes in mode said so.
+  void setClockOff(bool off, double seconds, const QString& mode, int decodes, const QString& server = QString());
   // Who heard me: hidden when off; green when someone heard us on this band.
   void setHeard(bool shown, const QString& text, bool heard, const QString& tip);
   // SSTV: a menu of web pages showing pictures other stations received.
@@ -40,6 +41,11 @@ signals:
   void spotMapRequested(const QString& service);
   // The heard-me chip was clicked; pos is where to open the list.
   void heardClicked(const QPoint& pos);
+  // The clock chip was clicked: check the clock again.
+  void clockClicked();
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
   void refreshRxLevel();

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ClockCheck.h"
+#include "TimeCheck.h"
 #include "LiveTx.h"
 #include "MaEngine.h"
 #include "MacroFile.h"
@@ -17,6 +18,7 @@
 #include <QByteArray>
 #include <QHash>
 #include <QIcon>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QSet>
 #include <QString>
@@ -426,6 +428,16 @@ private:
   ModeProfile* profile_ = nullptr;
   StatusStrip* statusStrip_ = nullptr;
   ClockCheck clock_;
+  // The internet time check, and signals that show but do not decode.
+  enum class TimeAsk { Startup, Operator, NoDecodes, ClockMoved };
+  TimeCheck* time_ = nullptr;
+  NoDecodeWatch noDecode_;
+  TimeAsk timeAsk_ = TimeAsk::Startup;
+  bool timeRetried_ = false;
+  // While the chip shows a server's answer: has the clock been set since?
+  QTimer* clockMoved_ = nullptr;
+  QElapsedTimer clockSince_;
+  qint64 clockWallMs_ = 0;
   TciClient* tci_ = nullptr;
   QrvClient* qrv_ = nullptr;
   QDialog* qrvBoard_ = nullptr;
@@ -573,6 +585,9 @@ private:
   // FT8/FT4/FT2 clock check from the decode DTs. Shows the status bar chip.
   void noteClock(const QString& time, const QString& dt);
   void showClock();
+  void setupTimeCheck();
+  void askTime(TimeAsk why);
+  void timeAnswered(bool ok);
   // The dial for a spot: the band's dial for the mode when the spot is
   // within 4 kHz of it, else the spot itself (its kHz for the FT modes,
   // 1500 Hz off for the keyboard modes). 0 when STD does not run the mode.

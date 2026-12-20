@@ -7,7 +7,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(STD
-  VERSION 0.1.26
+  VERSION 0.1.27
   DESCRIPTION "STD — Shift, Tone, Decode"
   LANGUAGES CXX)
 
@@ -192,6 +192,10 @@ qt_add_executable(std
   src/SpotWatch.h
   src/ClockCheck.cpp
   src/ClockCheck.h
+  src/TimeCheck.cpp
+  src/TimeCheck.h
+  src/SignalCount.cpp
+  src/SignalCount.h
   src/Needed.cpp
   src/Needed.h
   src/LoggerFeed.cpp

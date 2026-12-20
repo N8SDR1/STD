@@ -62,6 +62,9 @@ public:
   void clear();
 
 signals:
+  // FT8 only, once a period as its decode starts: how many signals stand
+  // over the noise, whether or not any of them decodes.
+  void periodSignals(int count);
   void decoded(const QString& time, int db, const QString& dt, const QString& message, int freqHz);
   // MSK144 and MSKMS lines come here first, then through decoded(): t0 is
   // seconds into the period, widthMs the ping width, rpt MSKMS's report
