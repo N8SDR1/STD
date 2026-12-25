@@ -5,6 +5,7 @@
 
 #include "spot/FreeDvReporter.h"
 
+#include <QPointer>
 #include <QStringList>
 #include <QWidget>
 
@@ -46,6 +47,8 @@ public:
   void setLookupOn(bool on);
   // What the callbook said about a station. Plain text.
   void showLookup(const QString& text);
+  // The locator from Options, User, for the map. Shown there, never edited.
+  void setHomeGrid(const QString& grid);
   // Reloads the FreeDV Reporter message from settings.
   void refreshMessage();
   // Replaces the station table. The filter and the selected row stay.
@@ -110,6 +113,13 @@ private:
   void applyArrangement();
   void refreshLayoutButton();
   void resizeEvent(QResizeEvent* event) override;
+  // The map window goes away with this screen and comes back with it.
+  void showEvent(QShowEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
+  void showMap(bool on);
+  // Puts the rows the list shows on the map.
+  void refreshMap();
+  void selectFromMap(const QString& sid);
   // Rows only: status drops under the waveform when the two no longer fit.
   void fitRows();
 
@@ -129,6 +139,9 @@ private:
   class QTableWidget* reporterTable_ = nullptr;
   class QLabel* reporterCount_ = nullptr;
   class QLabel* lookup_ = nullptr;
+  QPointer<class StationMap> map_;
+  QPushButton* mapPick_ = nullptr;
+  QString homeGrid_;
   // True while the table is being refilled, so a moved row is not a click.
   bool fillingReporter_ = false;
   class QPushButton* requestQsy_ = nullptr;

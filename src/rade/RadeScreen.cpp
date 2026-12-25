@@ -3,6 +3,7 @@
 
 #include "rade/RadeScreen.h"
 #include "rade/RadeMeters.h"
+#include "rade/StationMap.h"
 
 #include "DigitalMode.h"
 #include "ModeProfile.h"
@@ -199,6 +200,19 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   header->addWidget(title);
   header->addSpacing(16);
   header->addWidget(layoutPick_);
+  mapPick_ = new QPushButton(QStringLiteral("Map"), this);
+  mapPick_->setObjectName(QStringLiteral("radeMapPick"));
+  mapPick_->setFont(uiFont());
+  mapPick_->setCheckable(true);
+  mapPick_->setFocusPolicy(Qt::NoFocus);
+  mapPick_->setToolTip(QStringLiteral(
+      "Show the stations in the list below on a world map, in its own window. Red is on the air, green is "
+      "receiving. Click one to select its row and see the path, distance, and heading from your locator. "
+      "The map is built in and works with no internet. Off each time STD starts. "
+      "This does not key. START is never sent."));
+  header->addSpacing(8);
+  header->addWidget(mapPick_);
+  connect(mapPick_, &QPushButton::toggled, this, &RadeScreen::showMap);
   header->addStretch(1);
   layout->addLayout(header);
   connect(layoutPick_, &QPushButton::clicked, this, [this] { setColumns(!columns_); });
@@ -649,6 +663,8 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
     if (requestQsy_)
       requestQsy_->setEnabled(!sid.isEmpty() && sid != qsySentSid_);
     pickSelectedStation();
+    if (!fillingReporter_)
+      refreshMap();
   });
   // A click on the row already selected looks it up again, after another
   // station was heard in between.
@@ -1280,6 +1296,82 @@ void RadeScreen::applyReporterFilter() {
     reporterCount_->setText(reporterTable_->rowCount() == 0
                                 ? QStringLiteral("No stations yet")
                                 : QStringLiteral("%1 shown").arg(shown));
+  refreshMap();
+}
+
+void RadeScreen::setHomeGrid(const QString& grid) {
+  homeGrid_ = grid.trimmed();
+  if (map_)
+    map_->setHome(homeGrid_);
+}
+
+void RadeScreen::showMap(bool on) {
+  if (!on) {
+    if (map_)
+      map_->hide();
+    return;
+  }
+  if (!map_) {
+    map_ = new StationMap(this);
+    connect(map_, &StationMap::closed, this, [this] { mapPick_->setChecked(false); });
+    connect(map_, &StationMap::stationClicked, this, &RadeScreen::selectFromMap);
+  }
+  map_->setHome(homeGrid_);
+  map_->show();
+  refreshMap();
+}
+
+void RadeScreen::refreshMap() {
+  if (!map_ || map_->isHidden() || !reporterTable_)
+    return;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  QVector<StationMap::Dot> dots;
+  for (int row = 0; row < reporterTable_->rowCount(); ++row) {
+    const auto* head = reporterTable_->item(row, 0);
+    if (!head || reporterTable_->isRowHidden(row))
+      continue;
+    auto text = [this, row](int col) {
+      const auto* item = reporterTable_->item(row, col);
+      return item ? item->text().trimmed() : QString();
+    };
+    StationMap::Dot dot;
+    dot.sid = head->data(Qt::UserRole).toString();
+    dot.call = head->text().trimmed();
+    dot.grid = text(1);
+    dot.detail = text(2).isEmpty() ? text(3) : QStringLiteral("%1 kHz   %2").arg(text(2), text(3)).trimmed();
+    dot.transmitting = head->data(kRoleTx).toBool();
+    const qint64 rxAt = head->data(kRoleRxAt).toLongLong();
+    dot.receiving = !dot.transmitting && rxAt > 0 && now - rxAt < kRxHighlightMs;
+    dots << dot;
+  }
+  map_->setDots(dots, selectedSid());
+}
+
+void RadeScreen::selectFromMap(const QString& sid) {
+  for (int row = 0; reporterTable_ && row < reporterTable_->rowCount(); ++row) {
+    const auto* item = reporterTable_->item(row, 0);
+    if (!item || item->data(Qt::UserRole).toString() != sid)
+      continue;
+    // The row already selected is looked up again, as a click on it is.
+    if (item->isSelected())
+      pickSelectedStation();
+    else
+      reporterTable_->setCurrentCell(row, 0);
+    reporterTable_->scrollToItem(item);
+    return;
+  }
+}
+
+void RadeScreen::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if (!event->spontaneous() && mapPick_ && mapPick_->isChecked())
+    showMap(true);
+}
+
+void RadeScreen::hideEvent(QHideEvent* event) {
+  QWidget::hideEvent(event);
+  if (!event->spontaneous() && map_)
+    map_->hide();
 }
 
 void RadeScreen::showReporter(const QVector<FreeDvReporter::Station>& rows) {
@@ -1336,6 +1428,7 @@ void RadeScreen::refreshReporterColors() {
     return;
   for (int row = 0; row < reporterTable_->rowCount(); ++row)
     paintReporterRow(reporterTable_, row);
+  refreshMap();
 }
 
 void RadeScreen::requestSelectedQsy() {

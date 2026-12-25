@@ -94,6 +94,9 @@ void MainWindow::updateFreedvReporter(bool now) {
     return;
   freedvReporterMs_ = ms;
   const bool rade = profile_ && radeMode(profile_->digitalMode());
+  if (rade)
+    if (auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen")))
+      screen->setHomeGrid(stationGrid());
   const bool on = rade && tci_ && tci_->isOpen() &&
                   QSettings().value(QStringLiteral("dx/freedvReporterEnabled"), false).toBool();
   if (!freedvReporter_) {

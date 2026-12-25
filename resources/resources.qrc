@@ -11,5 +11,6 @@
     <file>biohazard-hover.svg</file>
     <file>check-on.svg</file>
     <file>cty.dat</file>
+    <file>worldmap.txt</file>
   </qresource>
 </RCC>

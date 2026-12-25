@@ -43,6 +43,7 @@
 #include "modem/ToneClock.h"
 #include "rade/RadeLink.h"
 #include "rade/RadeScreen.h"
+#include "rade/StationMap.h"
 #include "wspr/WsprModem.h"
 #include "qrv/QrvClient.h"
 #include "qrv/QrvProtocol.h"
@@ -134,6 +135,8 @@
 #include <QSpinBox>
 #include <QSlider>
 #include <QMouseEvent>
+#include <QLineF>
+#include <QWheelEvent>
 #include <QToolButton>
 #include <QStyleFactory>
 #include <QTimer>
@@ -1383,6 +1386,85 @@ int shellReady(MainWindow& window) {
         page->setLookupOn(false);
         if (!on || !asked || !quiet || !once || !line->isHidden())
           return fail("RADE lookup did not follow a click and a heard call");
+      }
+      {
+        // The station map: off until pressed, the rows the list shows, and a
+        // click on a station selects its row.
+        const QPointF zero(0.0, 0.0);
+        const QPointF east(90.0, 0.0);
+        const QPointF ohio(-84.4, 39.4);
+        const QPointF tokyo(139.7, 35.7);
+        const auto over = StationMap::path(ohio, tokyo);
+        if (std::abs(StationMap::distanceKm(zero, east) - 10007.5) > 1.0 ||
+            std::abs(StationMap::bearing(zero, east) - 90.0) > 0.01 ||
+            std::abs(StationMap::distanceKm(ohio, tokyo) - 10480.0) > 100.0 || over.size() != 2 ||
+            over.first().last().x() != -180.0 || over.last().first().x() != 180.0 ||
+            StationMap::path(zero, east).size() != 1)
+          return fail("RADE map distance, heading, or path is wrong");
+        auto* mapPick = window.findChild<QPushButton*>(QStringLiteral("radeMapPick"));
+        if (!mapPick || mapPick->isChecked() || window.findChild<StationMap*>())
+          return fail("RADE map button is missing or the map is on at start");
+        QVector<FreeDvReporter::Station> placed(4);
+        const char* calls[] = {"K1AAA", "JA1BB", "G3CCC", "NOGRID"};
+        const char* grids[] = {"EM12", "PM95", "IO91wm", ""};
+        for (int i = 0; i < 4; ++i) {
+          placed[i].sid = QStringLiteral("m%1").arg(i);
+          placed[i].station = QLatin1String(calls[i]);
+          placed[i].grid = QLatin1String(grids[i]);
+          placed[i].freqHz = 14236000;
+        }
+        placed[1].transmitting = true;
+        page->showReporter(placed);
+        page->setHomeGrid(QStringLiteral("EM79tj"));
+        mapPick->setChecked(true);
+        auto* map = window.findChild<StationMap*>();
+        if (!map || map->isHidden() || map->outlineCount() < 200 || map->placedCount() != 3 ||
+            !map->infoText().contains(QLatin1String("1 without")))
+          return fail("RADE map did not open with the stations");
+        auto clickOn = [map](const QString& sid) {
+          const QPointF at = map->dotRect(sid).center();
+          QMouseEvent down(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+          QMouseEvent up(QEvent::MouseButtonRelease, at, at, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+          QApplication::sendEvent(map, &down);
+          QApplication::sendEvent(map, &up);
+        };
+        clickOn(QStringLiteral("m1"));
+        const auto* chosen = table->item(table->currentRow(), 0);
+        const QString info = map->infoText();
+        if (!chosen || chosen->text() != QLatin1String("JA1BB") || !info.startsWith(QLatin1String("JA1BB")) ||
+            !info.contains(QStringLiteral("°")) || !info.contains(QLatin1String("14236")))
+          return fail("RADE map click did not select the station");
+        QElapsedTimer drawing;
+        drawing.start();
+        const QImage shot = map->grab().toImage();
+        const qint64 drawMs = drawing.elapsed();
+        const QString shotPath = qEnvironmentVariable("STD_MAP_SHOT");
+        if (!shotPath.isEmpty())
+          shot.save(shotPath);
+        qInfo("RADE map drawn in %lld ms", static_cast<long long>(drawMs));
+        const QPointF red = map->dotRect(QStringLiteral("m1")).center() * shot.devicePixelRatio();
+        if (shot.pixelColor(red.toPoint()) != QColor(QStringLiteral("#ff4d5e")))
+          return fail("RADE map does not show the station on the air in red");
+        filter->setText(QStringLiteral("G3CCC"));
+        const bool follows = map->placedCount() == 1;
+        filter->clear();
+        // The wheel keeps the place under the pointer, and World goes back.
+        const QPointF held = map->dotRect(QStringLiteral("m2")).center();
+        QWheelEvent wheel(held, held, QPoint(), QPoint(0, 480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(map, &wheel);
+        const QPointF after = map->dotRect(QStringLiteral("m2")).center();
+        const bool grew = std::abs(map->dotRect(QStringLiteral("m0")).center().x() - after.x()) > 200.0;
+        map->showWorld();
+        const bool back = QLineF(map->dotRect(QStringLiteral("m2")).center(), held).length() < 0.01;
+        map->close();
+        const bool off = !mapPick->isChecked() && map->isHidden();
+        delete map;
+        page->setHomeGrid(QString());
+        table->clearSelection();
+        table->setCurrentCell(-1, -1);
+        page->showReporter(rows);
+        if (!follows || QLineF(after, held).length() > 1.0 || !grew || !back || !off)
+          return fail("RADE map did not follow the filter, zoom, or close");
       }
       if (!table->item(0, 2) ||
           (table->item(0, 2)->textAlignment() & Qt::AlignHorizontal_Mask) != Qt::AlignLeft)
