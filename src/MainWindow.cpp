@@ -715,13 +715,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   wx_ = new WxFeed(this);
   callbook_ = new Callbook(this);
   connect(callbook_, &Callbook::answered, this, &MainWindow::callbookAnswered);
+  connect(callbook_, &Callbook::answered, this, &MainWindow::radeLookupAnswered);
   callbookWait_ = new QTimer(this);
   callbookWait_->setSingleShot(true);
   callbookWait_->setInterval(900);
   connect(callbookWait_, &QTimer::timeout, this, [this] {
     // Only the call still in the bar once typing has paused.
-    if (!callbookFor_.isEmpty() && callbookFor_ == qsoBarLastCall_.toUpper())
+    if (!callbookFor_.isEmpty() && callbookFor_ == qsoBarLastCall_.toUpper()) {
+      callbookAsked_ = true;
       callbook_->lookup(Callbook::portable(callbookFor_) ? Callbook::homeCall(callbookFor_) : callbookFor_);
+    }
   });
   // New weather refreshes the macro labels and tooltips that show <WX>.
   connect(wx_, &WxFeed::updated, this, [this] { showMacroSet(); });
@@ -3430,6 +3433,7 @@ QWidget* MainWindow::makeReceivePanel() {
     if (!txRade_)
       ensureRadeCodec();
   });
+  connect(rade, &RadeScreen::stationPicked, this, [this](const QString& call) { lookupRadeStation(call); });
   connect(rade, &RadeScreen::stationTune, this, [this](qint64 hz) { tuneRadeStation(hz); });
   connect(rade, &RadeScreen::stationQsy, this, [this](const QString& sid) {
     auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen"));
@@ -4306,7 +4310,8 @@ void MainWindow::buildMenus() {
   auto* lookup = optionsMenu->addAction(QStringLiteral("Lookup…"));
   lookup->setObjectName(QStringLiteral("lookupSettings"));
   lookup->setToolTip(QStringLiteral(
-      "Fill the QSO bar from your logs and from QRZ.com or HamQTH when a call is entered. "
+      "Fill the QSO bar from your logs and from QRZ.com or HamQTH when a call is entered, and show "
+      "the name and town of a station on the RADE screen. "
       "Off until you set it up. Does not key."));
   connect(lookup, &QAction::triggered, this, [this] { openLookupDialog(); });
 
@@ -5357,6 +5362,7 @@ void MainWindow::showKeyboardReceive(const QString& mode) {
     screen->setVisible(rade);
     if (rade) {
       screen->showMode(mode);
+      screen->setLookupOn(callbook_ && callbook_->enabled());
       if (profile_)
         screen->placeAudio(profile_->radeAudioBar(), profile_);
     }
@@ -5538,7 +5544,7 @@ void MainWindow::showGuide() {
        "The reporter list is on this screen. Filter keeps rows whose station, grid, mode, or message "
        "contains the text, and the Filter caption stays while the cursor is in the box. All lists every "
        "station. This band keeps the dial's band. A transmitting station moves to the top, in red and bold, and a receiving "
-       "row is a soft green tint for about 10 seconds, so there is no TX column. SNR is a dash until that station receives something, and goes back to a dash when it changes frequency; Mode stays. Double-click a row to "
+       "row is a soft green tint for about 10 seconds, so there is no TX column. With Options → Lookup set to HamQTH or QRZ.com, a line above the list shows the name and town of the station you click, or of a new call heard; a portable call shows only the name, unless you changed that in Lookup. It asks the callbook once per call and is hidden while Lookup is Off. SNR is a dash until that station receives something, and goes back to a dash when it changes frequency; Mode stays. Double-click a row to "
        "tune there. Request QSY asks the selected station to move to this dial. Ignore requests drops "
        "inbound QSY requests. Log contact writes the selected row. Saved messages keeps up to 15 reporter "
        "messages. TX limit stops a transmit at 3 minutes. The waterfall shows sync, SNR, the RX level, and CLIP. "

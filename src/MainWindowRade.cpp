@@ -9,6 +9,7 @@
 
 #include "MainWindow.h"
 
+#include "Callbook.h"
 #include "DigitalMode.h"
 #include "ModeProfile.h"
 #include "TciClient.h"
@@ -23,6 +24,7 @@
 #include <QDateTime>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -257,6 +259,38 @@ void MainWindow::showFreedvStations() {
   if (!screen || !freedvReporter_)
     return;
   screen->showReporter(freedvReporter_->stations());
+}
+
+void MainWindow::lookupRadeStation(const QString& call) {
+  auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen"));
+  const QString who = call.trimmed().toUpper();
+  if (!screen || !callbook_ || !callbook_->enabled() || who == radeLookupFor_)
+    return;
+  // A listener without a call uses a made-up name; do not send that.
+  static const QRegularExpression looksLikeCall(
+      QStringLiteral("^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]+(/[A-Z0-9]+)*$"));
+  radeLookupFor_ = who;
+  if (!looksLikeCall.match(who).hasMatch()) {
+    screen->showLookup(QStringLiteral("%1: not a callsign").arg(call.trimmed()));
+    return;
+  }
+  screen->showLookup(QStringLiteral("%1: looking up ...").arg(who));
+  callbook_->lookup(Callbook::portable(who) ? Callbook::homeCall(who) : who);
+}
+
+void MainWindow::radeLookupAnswered(const QString& asked, const CallbookRecord& record, const QString& error) {
+  auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen"));
+  if (!screen || radeLookupFor_.isEmpty())
+    return;
+  const bool portable = Callbook::portable(radeLookupFor_);
+  if (asked != (portable ? Callbook::homeCall(radeLookupFor_) : radeLookupFor_))
+    return;  // another station was picked since
+  screen->showLookup(Callbook::summary(
+      radeLookupFor_, record, callbook_->serviceName(), error,
+      portable && QSettings().value(QStringLiteral("callbook/portableNameOnly"), true).toBool()));
+  // After a failed login or a dropped connection, a click asks again.
+  if (!record.found && !error.isEmpty() && !error.startsWith(QLatin1String("Not found")))
+    radeLookupFor_.clear();
 }
 
 void MainWindow::onFreedvQsy(const QString& station, qint64 hz, const QString& note) {

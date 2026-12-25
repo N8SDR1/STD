@@ -144,6 +144,9 @@ private:
   void sendLoggerStatus();
   void loggerRequest(const QsoLog::UdpRequest& request);
   void callbookAnswered(const QString& asked, const CallbookRecord& record, const QString& error);
+  // RADE: name and town of a station clicked or heard, on the RADE screen.
+  void lookupRadeStation(const QString& call);
+  void radeLookupAnswered(const QString& asked, const CallbookRecord& record, const QString& error);
   void openLogDialog();
   void backupSettings();
   void importSettings();
@@ -730,6 +733,8 @@ private:
   UpdateChecker* updates_ = nullptr;
   WxFeed* wx_ = nullptr;  // <WX> macro weather
   Callbook* callbook_ = nullptr;  // QRZ or HamQTH, Options -> Lookup
+  bool callbookAsked_ = false;    // the QSO bar is waiting for an answer
+  QString radeLookupFor_;         // the station on the RADE lookup line
   QTimer* callbookWait_ = nullptr;  // waits for the call to stop changing
   QString callbookFor_;  // the QSO bar call being looked up
   QAction* updateAction_ = nullptr;

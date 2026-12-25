@@ -753,6 +753,16 @@ int shellReady(MainWindow& window) {
       if (!Callbook::portable(QStringLiteral("K8AB/P")) || Callbook::portable(QStringLiteral("K8AB")) ||
           Callbook::homeCall(QStringLiteral("VE3/K8AB/P")) != QLatin1String("K8AB"))
         return fail("a portable call was not recognized");
+      // The line on the RADE screen.
+      const QString book = QStringLiteral("QRZ");
+      if (Callbook::summary(QStringLiteral("AA7BQ"), qrz, book, QString(), false) !=
+              QLatin1String("AA7BQ: Fred, Scottsdale, AZ") ||
+          Callbook::summary(QStringLiteral("AA7BQ/M"), qrz, book, QString(), true) != QLatin1String("AA7BQ/M: Fred") ||
+          Callbook::summary(QStringLiteral("X1X"), CallbookRecord{}, book, QStringLiteral("Not found: X1X"), false) !=
+              QLatin1String("X1X: not in QRZ") ||
+          Callbook::summary(QStringLiteral("X1X"), CallbookRecord{}, book, QStringLiteral("QRZ login failed: no"),
+                            false) != QLatin1String("X1X: QRZ login failed: no"))
+        return fail("the RADE lookup line is wrong");
     }
     // The logger link: a Reply as SDRLogger+ writes it, and Status as it reads it.
     {
@@ -1344,6 +1354,36 @@ int shellReady(MainWindow& window) {
       page->showReporter(rows);
       if (table->rowCount() != 2)
         return fail("RADE reporter table did not fill");
+      {
+        // The callbook line: hidden until Options, Lookup is set up. A click
+        // or a new heard call asks once; a table refill never does.
+        auto* line = window.findChild<QLabel*>(QStringLiteral("radeLookup"));
+        if (!line || !line->isHidden() || line->textFormat() != Qt::PlainText)
+          return fail("RADE lookup line is missing or shows while Lookup is off");
+        QStringList picked;
+        QObject probe;
+        QObject::connect(page, &RadeScreen::stationPicked, &probe,
+                         [&picked](const QString& call) { picked << call; });
+        page->setLookupOn(true);
+        page->showLookup(QStringLiteral("<b>x</b>"));
+        const bool on = !line->isHidden() && line->text() == QLatin1String("<b>x</b>");
+        table->setCurrentCell(1, 0);
+        const QString chosen = table->item(1, 0)->text();
+        const int afterClick = int(picked.size());
+        page->showReporter(rows);
+        page->showReporter(rows);
+        const bool quiet = picked.size() == afterClick;
+        page->setHeard(QStringLiteral("K1ABC"), QStringLiteral("12:00"));
+        page->setHeard(QStringLiteral("K1ABC"), QStringLiteral("12:00"));
+        const bool once = picked.count(QStringLiteral("K1ABC")) == 1;
+        const bool asked = afterClick == 1 && picked.value(0) == chosen;
+        page->setHeard(QString(), QString());
+        table->clearSelection();
+        table->setCurrentCell(-1, -1);
+        page->setLookupOn(false);
+        if (!on || !asked || !quiet || !once || !line->isHidden())
+          return fail("RADE lookup did not follow a click and a heard call");
+      }
       if (!table->item(0, 2) ||
           (table->item(0, 2)->textAlignment() & Qt::AlignHorizontal_Mask) != Qt::AlignLeft)
         return fail("RADE reporter columns are not left aligned");

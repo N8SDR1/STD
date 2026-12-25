@@ -40,6 +40,10 @@ public:
   static bool portable(const QString& call);
   // The home call inside a portable one: "VE3/K8AB/P" -> "K8AB".
   static QString homeCall(const QString& call);
+  // One line about a station: "K8AB: Fred, Scottsdale, AZ". nameOnly leaves
+  // the home QTH out, for a portable call. An error is shown as it came.
+  static QString summary(const QString& call, const CallbookRecord& r, const QString& service,
+                         const QString& error, bool nameOnly);
 
   // Each service's reply. Public for the self-test.
   static CallbookRecord parseQrz(const QByteArray& xml, QString* key, QString* error);

@@ -42,6 +42,10 @@ public:
   void setRxLevel(float db, bool clip, int autoDb);
   // Callsign read from the last end-of-over, and when.
   void setHeard(const QString& call, const QString& utc);
+  // Shows the callbook line above the station table. Off hides it.
+  void setLookupOn(bool on);
+  // What the callbook said about a station. Plain text.
+  void showLookup(const QString& text);
   // Reloads the FreeDV Reporter message from settings.
   void refreshMessage();
   // Replaces the station table. The filter and the selected row stay.
@@ -74,6 +78,8 @@ public:
   bool scanThisBand() const;
 
 signals:
+  // A station row was clicked, or a new call was heard: look it up.
+  void stationPicked(const QString& call);
   void variantChosen(const QString& modeName);
   void optionsChanged();
   void scanToggled(bool on);
@@ -97,6 +103,7 @@ private:
   void refreshHeardClock();
   void applyReporterFilter();
   void refreshReporterColors();
+  void pickSelectedStation();
   void requestSelectedQsy();
   void logSelectedStation();
   QString selectedSid() const;
@@ -121,6 +128,9 @@ private:
   qint64 reporterDialHz_ = 0;
   class QTableWidget* reporterTable_ = nullptr;
   class QLabel* reporterCount_ = nullptr;
+  class QLabel* lookup_ = nullptr;
+  // True while the table is being refilled, so a moved row is not a click.
+  bool fillingReporter_ = false;
   class QPushButton* requestQsy_ = nullptr;
   class QCheckBox* ignoreQsy_ = nullptr;
   class QSpinBox* txLimit_ = nullptr;

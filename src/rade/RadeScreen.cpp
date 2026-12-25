@@ -561,6 +561,19 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   tools->addStretch(1);
   tools->addWidget(reporterCount_);
   reporterLay->addLayout(tools);
+  lookup_ = new QLabel(reporter);
+  lookup_->setObjectName(QStringLiteral("radeLookup"));
+  lookup_->setFont(uiFont());
+  // The words come from the callbook, so they are never read as markup.
+  lookup_->setTextFormat(Qt::PlainText);
+  lookup_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  lookup_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  lookup_->setToolTip(QStringLiteral(
+      "Name and town from HamQTH or QRZ.com for the station you click, or the last new call heard. "
+      "Set in Options, Lookup. A portable call shows only the name, as set there. "
+      "This does not key. START is never sent."));
+  lookup_->hide();
+  reporterLay->addWidget(lookup_);
   reporterTable_ = new QTableWidget(0, 6, reporter);
   reporterTable_->setObjectName(QStringLiteral("radeReporterTable"));
   reporterTable_->setFont(uiFont());
@@ -635,7 +648,11 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
     const QString sid = selectedSid();
     if (requestQsy_)
       requestQsy_->setEnabled(!sid.isEmpty() && sid != qsySentSid_);
+    pickSelectedStation();
   });
+  // A click on the row already selected looks it up again, after another
+  // station was heard in between.
+  connect(reporterTable_, &QTableWidget::cellClicked, this, [this](int, int) { pickSelectedStation(); });
   connect(reporterTable_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
     if (!reporterTable_ || row < 0)
       return;
@@ -1144,13 +1161,37 @@ void RadeScreen::refreshMessage() {
   message_->setText(QSettings().value(QStringLiteral("dx/freedvReporterMessage")).toString());
 }
 
+void RadeScreen::setLookupOn(bool on) {
+  if (!lookup_ || on == !lookup_->isHidden())
+    return;
+  lookup_->setText(on ? QStringLiteral("Click a station for the name and town.") : QString());
+  lookup_->setVisible(on);
+}
+
+void RadeScreen::showLookup(const QString& text) {
+  if (lookup_)
+    lookup_->setText(text);
+}
+
+void RadeScreen::pickSelectedStation() {
+  if (fillingReporter_ || !reporterTable_ || reporterTable_->selectedItems().isEmpty())
+    return;
+  const auto* item = reporterTable_->item(reporterTable_->currentRow(), 0);
+  if (item && !item->text().trimmed().isEmpty())
+    emit stationPicked(item->text().trimmed());
+}
+
 void RadeScreen::setHeard(const QString& call, const QString& utc) {
+  // V2 repeats the call all through the over; only a new one is looked up.
+  const bool fresh = !call.trimmed().isEmpty() && call.trimmed() != lastHeard_;
   lastHeard_ = call.trimmed();
   if (heard_)
     heard_->setText(call.isEmpty() ? QStringLiteral("Heard  —")
                                    : QStringLiteral("Heard  %1  %2").arg(call, utc));
   heardAtMs_ = call.isEmpty() ? 0 : QDateTime::currentMSecsSinceEpoch();
   refreshHeardClock();
+  if (fresh)
+    emit stationPicked(lastHeard_);
 }
 
 int RadeScreen::savedMessageCount() const {
@@ -1245,6 +1286,7 @@ void RadeScreen::showReporter(const QVector<FreeDvReporter::Station>& rows) {
   if (!reporterTable_)
     return;
   const QString keep = selectedSid();
+  fillingReporter_ = true;
   reporterTable_->setSortingEnabled(false);
   reporterTable_->setRowCount(rows.size());
   for (int i = 0; i < rows.size(); ++i) {
@@ -1275,6 +1317,7 @@ void RadeScreen::showReporter(const QVector<FreeDvReporter::Station>& rows) {
     paintReporterRow(reporterTable_, i);
   }
   reporterTable_->setSortingEnabled(true);
+  fillingReporter_ = false;
   applyReporterFilter();
   if (requestQsy_)
     requestQsy_->setEnabled(!selectedSid().isEmpty() && selectedSid() != qsySentSid_);

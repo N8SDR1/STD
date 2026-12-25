@@ -74,6 +74,22 @@ QString Callbook::homeCall(const QString& call) {
   return longest;
 }
 
+QString Callbook::summary(const QString& call, const CallbookRecord& r, const QString& service,
+                          const QString& error, bool nameOnly) {
+  if (!r.found)
+    return error.isEmpty() || error.startsWith(QLatin1String("Not found"))
+               ? QStringLiteral("%1: not in %2").arg(call, service)
+               : QStringLiteral("%1: %2").arg(call, error);
+  QStringList parts;
+  parts << r.name;
+  if (!nameOnly)
+    parts << r.qth << r.state;
+  parts.removeAll(QString());
+  if (parts.isEmpty())
+    return QStringLiteral("%1: %2 has no name for this call").arg(call, service);
+  return QStringLiteral("%1: %2").arg(call, parts.join(QStringLiteral(", ")));
+}
+
 void Callbook::lookup(const QString& call) {
   const QString asked = call.trimmed().toUpper();
   if (asked.isEmpty() || !enabled())

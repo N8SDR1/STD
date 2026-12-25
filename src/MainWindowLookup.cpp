@@ -7,6 +7,7 @@
 
 #include "Callbook.h"
 #include "QsoLog.h"
+#include "rade/RadeScreen.h"
 
 #include <algorithm>
 
@@ -35,7 +36,8 @@ void MainWindow::openLookupDialog() {
   auto* order = new QLabel(
       QStringLiteral("When a call goes into the QSO bar, STD fills the empty fields first from your log, in blue, "
                      "then from the callbook, in green. Anything you type wins, and what is in the box when you "
-                     "log is what is logged. This does not key."),
+                     "log is what is logged. On the RADE screen the callbook shows the name and town of the "
+                     "station you click or hear. This does not key."),
       &dialog);
   order->setWordWrap(true);
 
@@ -118,7 +120,7 @@ void MainWindow::openLookupDialog() {
       about->setText(QStringLiteral("Your QRZ.com login. The full record (QTH, state, grid) needs QRZ's XML Data "
                                     "subscription; without it QRZ sends little more than the name."));
     else
-      about->setText(QStringLiteral("Off: only your log fills the QSO bar."));
+      about->setText(QStringLiteral("Off: only your log fills the QSO bar, and RADE shows no names."));
   };
   showAbout();
   connect(source, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&](int) { showAbout(); });
@@ -132,6 +134,9 @@ void MainWindow::openLookupDialog() {
     out.setValue(QStringLiteral("callbook/password"), password->text());
     out.setValue(QStringLiteral("callbook/portableNameOnly"), portable->isChecked());
     callbook_->reload();
+    radeLookupFor_.clear();
+    if (auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen")))
+      screen->setLookupOn(callbook_->enabled());
   };
 
   // A test: look up your own call.

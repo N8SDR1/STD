@@ -845,8 +845,9 @@ void MainWindow::callbookAnswered(const QString& asked, const CallbookRecord& re
   if (callbookFor_.isEmpty())
     return;
   const QString key = Callbook::portable(callbookFor_) ? Callbook::homeCall(callbookFor_) : callbookFor_;
-  if (asked != key)
-    return;  // an answer for a call no longer in the bar
+  if (asked != key || !callbookAsked_)
+    return;  // for a call no longer in the bar, or asked by the RADE screen
+  callbookAsked_ = false;
   auto* seen = findChild<QLabel*>(QStringLiteral("qsoBarHistory"));
   const QString service = callbook_->serviceName();
   if (!record.found) {
