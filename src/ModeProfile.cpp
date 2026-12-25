@@ -105,8 +105,9 @@ constexpr int k2mBand = 11;
 // named on freedv.org. 20 m stays 14.236 then 14.240, both USB. Those are
 // the reporter's digital-voice dials. SSTV calling is 14.230 and digital
 // SSTV is 14.233 (ARRL band plan and the considerate-operator guide).
-// 160, 80, and 40 are the reporter's LSB dials, so the radio uses DIGL
-// there. Every other band is DIGU. 30 m and 6 m are not on that list.
+// V1: 160, 80, and 40 are the reporter's LSB dials, so the radio uses DIGL
+// there. Every other band is DIGU. V2 is upper sideband on every band, so
+// FreeDV 3.0 lists those three bands 3 kHz lower. The signal stays put. 30 m and 6 m are not on that list.
 // Hz, first entry is the one a band click lands on.
 // SSTV calling dials, first entry first: 80 m 3.845 (and 3.730, Europe),
 // 40 m 7.171 (and 7.165, Europe), 20 m 14.230 (and 14.233, 14.227), 17 m
@@ -135,7 +136,10 @@ void sstvPublished(int index, const qint64*& rows, int& count) {
   }
 }
 
-void radePublished(int index, const qint64*& rows, int& count) {
+void radePublished(bool v2, int index, const qint64*& rows, int& count) {
+  static constexpr qint64 v160[] = {1867000};
+  static constexpr qint64 v80[] = {3640000, 3622000, 3690000, 3694000, 3800000};
+  static constexpr qint64 v40[] = {7174000, 7194000};
   static constexpr qint64 k160[] = {1870000};
   static constexpr qint64 k80[] = {3643000, 3625000, 3693000, 3697000, 3803000, 3640000};
   static constexpr qint64 k40[] = {7177000, 7197000, 7045000, 7181500};
@@ -148,9 +152,9 @@ void radePublished(int index, const qint64*& rows, int& count) {
   rows = nullptr;
   count = 0;
   switch (index) {
-  case 0: rows = k160; count = 1; break;
-  case 1: rows = k80; count = 6; break;
-  case 2: rows = k40; count = 4; break;
+  case 0: rows = v2 ? v160 : k160; count = 1; break;
+  case 1: rows = v2 ? v80 : k80; count = v2 ? 5 : 6; break;
+  case 2: rows = v2 ? v40 : k40; count = v2 ? 2 : 4; break;
   case 4: rows = k20; count = 2; break;
   case 5: rows = k17; count = 1; break;
   case 6: rows = k15; count = 1; break;
@@ -302,6 +306,31 @@ ModeProfile::ModeProfile(QWidget* parent) : QWidget(parent) {
   setFont(barFont());
 
   QSettings settings;
+  // RADE V2 was called "RADE V2 (experimental)" up to 0.1.27. Its dials added
+  // with Extra keep working under the new name. The ones on 160, 80, and 40
+  // were for DIGL and V2 is DIGU now, so they move down 3 kHz with the rest.
+  const QStringList bandKeys = settings.allKeys();
+  for (const QString& key : bandKeys) {
+    static const QString kOld = QStringLiteral("profile/extra/RADE V2 (experimental)/");
+    if (!key.startsWith(kOld))
+      continue;
+    const QString label = key.mid(kOld.size());
+    const QString now = QStringLiteral("profile/extra/RADE V2/") + label;
+    const bool wasLower = label == QLatin1String("1.8") || label == QLatin1String("3.5") || label == QLatin1String("7");
+    if (!settings.contains(now)) {
+      const QVariant old = settings.value(key);
+      const QStringList texts =
+          old.userType() == QMetaType::QStringList ? old.toStringList() : QStringList{old.toString()};
+      QStringList moved;
+      for (const QString& text : texts) {
+        const qint64 hz = text.toLongLong();
+        if (hz > 0)
+          moved << QString::number(wasLower ? hz - 3000 : hz);
+      }
+      settings.setValue(now, moved);
+    }
+    settings.remove(key);
+  }
   const int savedSpeed = settings.value(QStringLiteral("profile/speed"), 9).toInt();
   const int savedStart = settings.value(QStringLiteral("profile/startHz"), 100).toInt();
   const int savedBandwidth = settings.value(QStringLiteral("profile/bandwidthHz"), 3400).toInt();
@@ -524,7 +553,7 @@ ModeProfile::ModeProfile(QWidget* parent) : QWidget(parent) {
   drive->setFocusPolicy(Qt::NoFocus);
   drive->setValue(std::clamp(QSettings().value(QStringLiteral("rade/drive"), 70).toInt(), 0, 100));
   drive->setToolTip(QStringLiteral(
-      "Modem level sent to the radio. 0 is silent. 100 is the FreeDV app's level. "
+      "Modem level sent to the radio. 0 is silent. 50 is the FreeDV app's level at 0 dB TX attenuation, and 100 is 6 dB more. "
       "Set it so ALC barely moves; RADE peaks run well above its average. "
       "Changing it does not key. START is never sent."));
   auto* driveValue = new QLabel(QString::number(drive->value()), radeAudio_);
@@ -943,7 +972,7 @@ void ModeProfile::setDigitalMode(const QString& mode) {
     extra_->setToolTip(rade ? QStringLiteral(
                                   "Type a dial in Hz and press Enter to insert it for this mode and band. "
                                   "Click the band button to cycle the FreeDV Reporter dials and those extras. "
-                                  "Right-click lists the extras to edit or delete. 160, 80, and 40 use DIGL. The other bands use DIGU. "
+                                  "Right-click lists the extras to edit or delete. RADE V2 uses DIGU on every band. RADE V1 uses DIGL on 160, 80, and 40. "
                                   "Does not key. START is never sent.")
                             : QStringLiteral(
                                   "Type a dial in Hz and press Enter to insert it for this mode and band. "
@@ -1046,7 +1075,7 @@ void ModeProfile::refreshBands() {
                                             "START is never sent.")
                                  .arg(QString::fromLatin1(kBands[i].label), QString::number(hz), side, cycleNote));
     } else if (radeMode(mode_)) {
-      const QString side = i <= 2 ? QStringLiteral("DIGL") : QStringLiteral("DIGU");
+      const QString side = i <= 2 && !radeV2(mode_) ? QStringLiteral("DIGL") : QStringLiteral("DIGU");
       const QString sstv =
           QLatin1String(kBands[i].label) == QLatin1String("14")
               ? QStringLiteral(
@@ -1200,7 +1229,7 @@ qint64 ModeProfile::dialFor(const QString& mode, int index) const {
     if (sstvMode(mode))
       sstvPublished(index, rows, count);
     else
-      radePublished(index, rows, count);
+      radePublished(radeV2(mode), index, rows, count);
     return count > 0 ? rows[0] : 0;
   }
   if (mode == QLatin1String("FT8") && (hound_ || fox_) && QLatin1String(band.label) == QLatin1String("7"))
@@ -1237,7 +1266,7 @@ QList<qint64> ModeProfile::cycleDials(int index) const {
     if (sstvMode(mode_))
       sstvPublished(index, rows, count);
     else
-      radePublished(index, rows, count);
+      radePublished(radeV2(mode_), index, rows, count);
     for (int i = 0; i < count; ++i)
       dials.append(rows[i]);
   } else {
@@ -1255,7 +1284,7 @@ bool ModeProfile::stockDial(int index, qint64 hz) const {
   if (radeMode(mode_)) {
     const qint64* rows = nullptr;
     int count = 0;
-    radePublished(index, rows, count);
+    radePublished(radeV2(mode_), index, rows, count);
     for (int i = 0; i < count; ++i) {
       if (rows[i] == hz)
         return true;
@@ -1439,6 +1468,14 @@ QStringList ModeProfile::radeScanBands() {
   return out;
 }
 
+QString ModeProfile::radeScanBandForHz(qint64 hz) {
+  const int index = radeBandForHz(hz);
+  for (const ScanBand& band : kScanBands)
+    if (band.index == index)
+      return QString::fromLatin1(band.meters);
+  return QString();
+}
+
 QList<QPair<int, qint64>> ModeProfile::radeScanDials(const QStringList& meters, bool extras) const {
   QList<QPair<int, qint64>> out;
   for (const ScanBand& scanBand : kScanBands) {
@@ -1454,7 +1491,7 @@ QList<QPair<int, qint64>> ModeProfile::radeScanDials(const QStringList& meters, 
     }
     const qint64* rows = nullptr;
     int count = 0;
-    radePublished(band, rows, count);
+    radePublished(radeV2(mode_), band, rows, count);
     for (int i = 0; i < count; ++i)
       out.append(qMakePair(band, rows[i]));
   }
@@ -1479,9 +1516,9 @@ int ModeProfile::radeBandForHz(qint64 hz) {
   return -1;
 }
 
-QString ModeProfile::radeSidebandForHz(qint64 hz) {
+QString ModeProfile::radeSidebandForHz(qint64 hz, bool v2) {
   const int band = radeBandForHz(hz);
-  if (band >= 0 && band <= 2)
+  if (!v2 && band >= 0 && band <= 2)
     return QStringLiteral("DIGL");
   return QStringLiteral("DIGU");
 }
@@ -1554,9 +1591,9 @@ void ModeProfile::insertExtra(qint64 hz) {
 }
 
 QString ModeProfile::sideband() const {
-  // FreeDV Reporter uses LSB on 160, 80, and 40, and SSTV is LSB on 80 and 40
-  // by custom. Those chips are the first three.
-  if ((radeMode(mode_) || sstvMode(mode_)) && band_ >= 0 && band_ <= 2)
+  // RADE V1 is LSB on 160, 80, and 40, and SSTV is LSB on 80 and 40 by
+  // custom. Those chips are the first three. RADE V2 is USB everywhere.
+  if (((radeMode(mode_) && !radeV2(mode_)) || sstvMode(mode_)) && band_ >= 0 && band_ <= 2)
     return QStringLiteral("DIGL");
   return QStringLiteral("DIGU");
 }

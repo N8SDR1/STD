@@ -35,7 +35,9 @@ public:
   bool columns() const { return columns_; }
   void setLinkReady(bool ready);
   // offsetHz: the received station's frequency offset, as FreeDV shows it.
-  void setSync(bool on, float snrDb, float offsetHz = 0.0f);
+  // mistune: V2, no sync, a station too far off to lock on to. 1 means tune
+  // the radio up, -1 down.
+  void setSync(bool on, float snrDb, float offsetHz = 0.0f, int mistune = 0);
   // Decoder input in dBFS, whether it clipped, and the Auto RX offset in dB.
   void setRxLevel(float db, bool clip, int autoDb);
   // Callsign read from the last end-of-over, and when.
@@ -65,7 +67,11 @@ public:
   // sync, then move on.
   bool scanStay() const;
   // Bands Scan uses, as meters ("40", "20"). Empty means all of them.
+  // When Scan follows the dial and there are no RADE dials there, this is
+  // one entry that matches no band.
   QStringList scanBands() const;
+  // True: Scan covers only the band the dial is on.
+  bool scanThisBand() const;
 
 signals:
   void variantChosen(const QString& modeName);

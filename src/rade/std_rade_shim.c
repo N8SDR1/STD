@@ -3,7 +3,7 @@
  *
  * cdecl wrapper around freedv/rade_c so MSVC can LoadLibrary it.
  * The only source is https://github.com/freedv/rade_c at
- * 79e3374f1cebd8bbccf037243c7f6d83b1ebac14
+ * v2.0.0, 9d7a950dd6139d3a054a57a98aa19fae52471f6c
  *
  * Speech in is 16 kHz float and speech out is 48 kHz float, about [-1, 1].
  * TX runs RNNoise on the mic and RX runs the Opus bandwidth expander, as
@@ -12,6 +12,8 @@
  * STD applies the TCI scales. This file does not.
  * V1 end-of-over carries the callsign the way FreeDV does: a 6-bit
  * character set, CRC-8, LDPC(112,56), interleaved QPSK.
+ * V2 repeats the callsign all through the over on its data channel, with
+ * the FreeDV project's own rade_text code (src/rade/freedv, BSD).
  */
 
 #include <math.h>
@@ -24,6 +26,7 @@
 #include "osce.h"
 #include "osce_structs.h"
 #include "rnnoise.h"
+#include "freedv/rade_text.h"
 #include "std_rade_hra.h"
 #include "lpcnet.h"
 
@@ -54,6 +57,9 @@ int RADE_API rade_rx(struct rade* r, float features_out[], int* has_eoo_out, flo
 int RADE_API rade_sync(struct rade* r);
 float RADE_API rade_snrdB_3k_est(struct rade* r);
 float RADE_API rade_freq_offset(struct rade* r);
+int RADE_API rade_mistune(struct rade* r);
+void RADE_API rade_tx_set_data_symbol(struct rade* r, float symbol);
+float RADE_API rade_rx_get_data_symbol(struct rade* r);
 
 #define RADE_VERBOSE_0 0x8
 #define RADE_MODE_V2 0x10
@@ -68,7 +74,12 @@ __attribute__((constructor)) static void std_rade_init_lock(void) {
 }
 
 static char g_err[256];
-static char g_call[16];
+/* V2 carries up to 32 characters, V1 the first 8. */
+enum { kCallMax = 32 };
+static char g_call[kCallMax + 1];
+/* V2 callsign coder and decoder, made on the first V2 open. */
+static rade_text_t g_text;
+static int g_mistune;
 static struct rade* g_r;
 static LPCNetEncState* g_lpc;
 static FARGANState* g_fargan;
@@ -426,6 +437,9 @@ static void reset_stream(void) {
   g_cont_frames = 0;
   g_sync = 0;
   g_snr = 0.0f;
+  g_mistune = 0;
+  if (g_text)
+    rade_text_rx_reset(g_text);
   agc_reset();
   denoise_reset();
   bwe_reset();
@@ -517,6 +531,8 @@ static int emit_tx(float* modem, int cap, int written) {
   int i;
   if (written + g_n_tx > cap)
     return -2;
+  if (g_v2 && g_text && g_call[0])
+    rade_tx_set_data_symbol(g_r, rade_text_tx_next_symbol(g_text));
   n_out = rade_tx(g_r, g_tx, g_feat);
   if (n_out < 0)
     n_out = 0;
@@ -665,7 +681,7 @@ static int callsign_eoo_bits(const char* call, float* out, int n_bits) {
   return 0;
 }
 
-static char g_heard[16];
+static char g_heard[kCallMax + 1];
 static int g_heard_seq;
 
 static int call_char(int v) {
@@ -798,14 +814,27 @@ __declspec(dllexport) int std_rade_decode_callsign(const float* eoo, int n_bits,
   return callsign_from_eoo(eoo, n_bits, out, cap);
 }
 
+/* A V2 callsign has decoded. Runs inside std_rade_rx, under its lock. The
+ * sender repeats it, so this comes back about every 4.5 s. */
+static void v2_text_heard(rade_text_t rt, const char* text, int length, void* state) {
+  (void)rt;
+  (void)state;
+  if (length < 3 || length > kCallMax)
+    return;
+  snprintf(g_heard, sizeof g_heard, "%.*s", length, text);
+  g_heard_seq++;
+}
+
 static void apply_callsign(void) {
+  if (g_r && g_v2 && g_text)
+    rade_text_generate_tx_string(g_text, g_call, (int)strlen(g_call));
   if (!g_r || g_v2 || g_n_eoo_bits < 1 || !g_eoo_bits || !g_call[0])
     return;
   if (callsign_eoo_bits(g_call, g_eoo_bits, g_n_eoo_bits) == 0)
     rade_tx_set_eoo_bits(g_r, g_eoo_bits);
 }
 
-/* Sets the callsign sent in the V1 end-of-over. V2 has no text channel. */
+/* Sets the callsign sent: in the V1 end-of-over, or all through a V2 over. */
 __declspec(dllexport) void std_rade_set_callsign(const char* call) {
   EnterCriticalSection(&g_lock);
   snprintf(g_call, sizeof g_call, "%s", call ? call : "");
@@ -862,6 +891,11 @@ __declspec(dllexport) int std_rade_open(int v2, int no_bpf) {
     return -1;
   }
   g_v2 = v2 ? 1 : 0;
+  if (g_v2 && !g_text) {
+    g_text = rade_text_create();
+    rade_text_enable_stats_output(g_text, 0);
+    rade_text_set_rx_callback(g_text, v2_text_heard, NULL);
+  }
   g_n_tx = rade_n_tx_out(g_r);
   g_n_eoo = rade_n_tx_eoo_out(g_r);
   g_n_feat = rade_n_features_in_out(g_r);
@@ -979,6 +1013,9 @@ __declspec(dllexport) int std_rade_finish(float* modem, int cap) {
   g_feat_idx = 0;
   agc_reset();
   denoise_reset();
+  /* The next over starts the callsign from its first bit. */
+  if (g_v2)
+    apply_callsign();
   if (written + g_n_eoo > cap) {
     set_err("end-of-over frame did not fit");
     LeaveCriticalSection(&g_lock);
@@ -1060,7 +1097,17 @@ __declspec(dllexport) int std_rade_rx(const float* modem, int n, float* speech, 
     memmove(g_rx_pending, g_rx_pending + nin, (size_t)(g_rx_n - nin) * sizeof(RADE_COMP));
     g_rx_n -= nin;
     n_out = rade_rx(g_r, g_feat_out, &has_eoo, g_eoo_bits, g_rx_scratch);
-    g_sync = rade_sync(g_r);
+    {
+      const int was = g_sync;
+      g_sync = rade_sync(g_r);
+      g_mistune = rade_mistune(g_r);
+      if (g_v2 && g_text) {
+        if (n_out > 0)
+          rade_text_rx_symbol(g_text, rade_rx_get_data_symbol(g_r));
+        if (was && !g_sync)
+          rade_text_rx_reset(g_text);
+      }
+    }
     if (g_sync) {
       g_snr = rade_snrdB_3k_est(g_r);
       g_foff = rade_freq_offset(g_r);
@@ -1087,6 +1134,16 @@ __declspec(dllexport) int std_rade_sync(void) {
   sync = g_r ? g_sync : 0;
   LeaveCriticalSection(&g_lock);
   return sync;
+}
+
+/* V2 only. 1: the station's signal is too high in audio frequency to lock
+ * on to, -1: too low, 0: in sync or nothing to say. */
+__declspec(dllexport) int std_rade_mistune(void) {
+  int side;
+  EnterCriticalSection(&g_lock);
+  side = g_r && g_v2 && !g_sync ? g_mistune : 0;
+  LeaveCriticalSection(&g_lock);
+  return side;
 }
 
 __declspec(dllexport) float std_rade_snr(void) {
@@ -1196,6 +1253,82 @@ __declspec(dllexport) float std_rade_freq_offset(void) {
   return foff;
 }
 
+/* A V2 over must carry the call and read it back. A call of up to 8
+ * characters goes round every 4.5 s; a longer one takes 4.5 s for each 8
+ * and is read once all of it has come round in order. With hint set, a
+ * receiver 60 Hz off must also say which way it is off. */
+static int check_v2(const char* kCall, int kSeconds, int hint) {
+  enum { kTick = 1600, kCap = 200000 };
+  float speech[kTick];
+  float* modem = (float*)malloc(sizeof(float) * kCap);
+  float* back = (float*)malloc(sizeof(float) * 65536);
+  int total = 0, t, i, off, side = 0, rc = -1;
+  const int before = g_heard_seq;
+  if (!modem || !back) {
+    set_err("V2 selftest allocation failed");
+    goto done;
+  }
+  snprintf(g_call, sizeof g_call, "%s", kCall);
+  if (std_rade_open(1, 0) != 0)
+    goto done;
+  for (t = 0; t < kSeconds * 10; t++) {
+    int n;
+    for (i = 0; i < kTick; i++) {
+      const float time = (float)(t * kTick + i) / 16000.0f;
+      const float phase = time * 140.0f;
+      speech[i] = 0.3f * (0.5f + 0.5f * sinf(2.0f * 3.14159265f * 2.5f * time)) * (phase - floorf(phase) - 0.5f);
+    }
+    n = std_rade_tx(speech, kTick, modem + total, kCap - total);
+    if (n < 0)
+      goto done;
+    total += n;
+  }
+  for (off = 0; off < total; off += 800)
+    if (std_rade_rx(modem + off, total - off < 800 ? total - off : 800, back, 65536) < 0)
+      goto done;
+  if (g_heard_seq == before || strcmp(g_heard, kCall) != 0) {
+    snprintf(g_err, sizeof g_err, "V2 callsign did not read back (%s, %d modem samples)", g_heard, total);
+    goto done;
+  }
+  if (!hint) {
+    rc = 0;
+    goto done;
+  }
+  /* The first 4 s again, moved 60 Hz up: modem x e^(jwt), real part, from a
+   * Hilbert pair made with a plain 63-tap filter. */
+  if (std_rade_open(1, 0) != 0)
+    goto done;
+  for (off = 0; off + 800 <= 32000 && off + 800 <= total - 64; off += 800) {
+    float moved[800];
+    for (i = 0; i < 800; i++) {
+      const int at = off + i + 31;
+      const double w = 2.0 * 3.14159265358979 * 60.0 * (off + i) / 8000.0;
+      double q = 0.0;
+      int k;
+      for (k = 1; k <= 31; k += 2) {
+        const double win = 0.54 + 0.46 * cos(3.14159265358979 * k / 31.5);
+        const double hi = at + k < total ? modem[at + k] : 0.0;
+        const double lo = at - k >= 0 ? modem[at - k] : 0.0;
+        q += win * 2.0 / (3.14159265358979 * k) * (lo - hi);
+      }
+      moved[i] = (float)(modem[at] * cos(w) - q * sin(w));
+    }
+    if (std_rade_rx(moved, 800, back, 65536) < 0)
+      goto done;
+    if (std_rade_mistune() != 0)
+      side = std_rade_mistune();
+  }
+  if (side != 1) {
+    snprintf(g_err, sizeof g_err, "V2 tuning hint is wrong, got %d for a signal 60 Hz high", side);
+    goto done;
+  }
+  rc = 0;
+done:
+  free(modem);
+  free(back);
+  return rc;
+}
+
 __declspec(dllexport) int std_rade_selftest(void) {
   enum { kSpeech = 12800, kCap = 65536 };
   float* speech = NULL;
@@ -1267,7 +1400,10 @@ __declspec(dllexport) int std_rade_selftest(void) {
     snprintf(g_err, sizeof g_err, "end-of-over callsign did not read back (%s)", g_heard);
     goto done;
   }
-  snprintf(g_err, sizeof g_err, "modem %d energy %.1f speech %d heard %s", total, energy, got, g_heard);
+  if (check_v2("N8SDR", 10, 1) != 0 || check_v2("VE3/N8SDR/P", 20, 0) != 0)
+    goto done;
+  snprintf(g_err, sizeof g_err, "modem %d energy %.1f speech %d heard %s; V2 heard %s", total, energy, got,
+           "N8SDR/VE", g_heard);
   rc = 0;
 done:
   std_rade_close();

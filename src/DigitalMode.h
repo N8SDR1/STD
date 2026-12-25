@@ -235,15 +235,15 @@ inline bool wsprMode(const QString& mode) {
   return mode.compare(QLatin1String("WSPR"), Qt::CaseInsensitive) == 0;
 }
 
-// RADE HF digital voice. V1 is the on-air waveform. V2 is experimental
-// and does not interoperate with V1. Neither one is a keyboard mode,
+// RADE HF digital voice. V2 is the current FreeDV mode (FreeDV 3.0). V1 is
+// the older one, for stations still on FreeDV 2. They do not interoperate. Neither one is a keyboard mode,
 // and neither one uses the FT8 sequencer or the Hell tape.
 inline QString radeV1Name() {
   return QStringLiteral("RADE V1");
 }
 
 inline QString radeV2Name() {
-  return QStringLiteral("RADE V2 (experimental)");
+  return QStringLiteral("RADE V2");
 }
 
 inline bool radeV2(const QString& mode) {

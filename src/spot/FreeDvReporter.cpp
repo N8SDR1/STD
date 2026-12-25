@@ -66,10 +66,18 @@ QString freedvReporterModeName(bool v2) {
   return v2 ? QStringLiteral("RADEV2") : QStringLiteral("RADEV1");
 }
 
-QByteArray freedvReporterQsyPayload(const QString& sid, qint64 hz, const QString& message) {
+QByteArray freedvReporterFreqPayload(qint64 hz, const QString& sideband) {
+  return QJsonDocument(QJsonObject{{QStringLiteral("freq"), QJsonValue(hz)},
+                                   {QStringLiteral("sideband"), sideband}})
+      .toJson(QJsonDocument::Compact);
+}
+
+QByteArray freedvReporterQsyPayload(const QString& sid, qint64 hz, const QString& message,
+                                    const QString& sideband) {
   return QJsonDocument(QJsonObject{{QStringLiteral("dest_sid"), sid},
                                    {QStringLiteral("frequency"), QJsonValue(hz)},
-                                   {QStringLiteral("message"), message}})
+                                   {QStringLiteral("message"), message},
+                                   {QStringLiteral("sideband"), sideband}})
       .toJson(QJsonDocument::Compact);
 }
 
@@ -334,6 +342,17 @@ void FreeDvReporter::applyEvent(const QString& name, const QJsonValue& arg, bool
       row->transmitting = tx.toBool();
   } else if (name == QLatin1String("rx_report")) {
     takeText("callsign", &row->heard);
+    if (jsonText(object, "callsign").isEmpty() && jsonText(object, "mode").isEmpty()) {
+      // A frequency change: the server clears what the station was hearing
+      // with an empty report. It says nothing about the station's own mode,
+      // and its SNR of 0 is not a reading.
+      row->snr = 0;
+      row->snrKnown = false;
+      row->rxAtMs = 0;
+      if (dirty)
+        *dirty = true;
+      return;
+    }
     takeText("mode", &row->mode);
     const QJsonValue snr = object.value(QStringLiteral("snr"));
     if (snr.isDouble()) {
@@ -360,9 +379,7 @@ void FreeDvReporter::sendState() {
   if (!ready_)
     return;
   if (freqHz_ > 0)
-    sendEvent(QStringLiteral("freq_change"),
-              QJsonDocument(QJsonObject{{QStringLiteral("freq"), QJsonValue(freqHz_)}})
-                  .toJson(QJsonDocument::Compact));
+    sendEvent(QStringLiteral("freq_change"), freedvReporterFreqPayload(freqHz_, sideband_));
   sendEvent(QStringLiteral("tx_report"),
             QJsonDocument(QJsonObject{{QStringLiteral("mode"), mode_}, {QStringLiteral("transmitting"), tx_}})
                 .toJson(QJsonDocument::Compact));
@@ -371,14 +388,13 @@ void FreeDvReporter::sendState() {
             QJsonDocument(QJsonObject{{QStringLiteral("message"), message_}}).toJson(QJsonDocument::Compact));
 }
 
-void FreeDvReporter::setFrequency(qint64 hz) {
-  if (hz <= 0 || hz == freqHz_)
+void FreeDvReporter::setFrequency(qint64 hz, const QString& sideband) {
+  if (hz <= 0 || (hz == freqHz_ && sideband == sideband_))
     return;
   freqHz_ = hz;
+  sideband_ = sideband;
   if (ready_)
-    sendEvent(QStringLiteral("freq_change"),
-              QJsonDocument(QJsonObject{{QStringLiteral("freq"), QJsonValue(freqHz_)}})
-                  .toJson(QJsonDocument::Compact));
+    sendEvent(QStringLiteral("freq_change"), freedvReporterFreqPayload(freqHz_, sideband_));
 }
 
 void FreeDvReporter::setTransmit(const QString& mode, bool tx) {
@@ -405,7 +421,7 @@ void FreeDvReporter::setMessage(const QString& text) {
 void FreeDvReporter::requestQsy(const QString& sid, qint64 hz, const QString& message) {
   if (!ready_ || sid.isEmpty() || hz <= 0)
     return;
-  sendEvent(QStringLiteral("qsy_request"), freedvReporterQsyPayload(sid, hz, message));
+  sendEvent(QStringLiteral("qsy_request"), freedvReporterQsyPayload(sid, hz, message, sideband_));
 }
 
 void FreeDvReporter::reportReceive(const QString& call, const QString& mode, int snrDb) {

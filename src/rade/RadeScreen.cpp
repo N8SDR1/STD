@@ -45,16 +45,39 @@ QFont uiFont() {
   return font;
 }
 
-class RadeFreqItem : public QTableWidgetItem {
+constexpr int kRoleRxAt = Qt::UserRole + 1;
+constexpr int kRoleTx = Qt::UserRole + 2;
+
+// A station on the air stays at the top of the list, whichever column is
+// sorted and in either direction. The rest sort as usual.
+class RadeCell : public QTableWidgetItem {
 public:
+  using QTableWidgetItem::QTableWidgetItem;
   bool operator<(const QTableWidgetItem& other) const override {
+    const bool tx = data(kRoleTx).toBool();
+    if (tx != other.data(kRoleTx).toBool()) {
+      const QTableWidget* table = tableWidget();
+      const bool down =
+          table && table->horizontalHeader()->sortIndicatorOrder() == Qt::DescendingOrder;
+      return tx != down;
+    }
+    return before(other);
+  }
+
+protected:
+  virtual bool before(const QTableWidgetItem& other) const { return QTableWidgetItem::operator<(other); }
+};
+
+class RadeFreqItem : public RadeCell {
+protected:
+  bool before(const QTableWidgetItem& other) const override {
     return data(Qt::UserRole).toLongLong() < other.data(Qt::UserRole).toLongLong();
   }
 };
 
-class RadeSnrItem : public QTableWidgetItem {
-public:
-  bool operator<(const QTableWidgetItem& other) const override {
+class RadeSnrItem : public RadeCell {
+protected:
+  bool before(const QTableWidgetItem& other) const override {
     return data(Qt::UserRole).toInt() < other.data(Qt::UserRole).toInt();
   }
 };
@@ -73,8 +96,6 @@ public:
 
 constexpr int kSavedMessages = 15;
 constexpr int kRxHighlightMs = 10000;
-constexpr int kRoleRxAt = Qt::UserRole + 1;
-constexpr int kRoleTx = Qt::UserRole + 2;
 
 void paintReporterRow(QTableWidget* table, int row) {
   if (!table)
@@ -139,6 +160,17 @@ QBoxLayout* freshBox(QWidget* host, bool vertical) {
 
 RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   setObjectName(QStringLiteral("radeScreen"));
+  {
+    // Scan follows the band for a new user. Anyone who has already set
+    // something in RADE keeps the bands they had: their picks, or all.
+    QSettings store;
+    if (!store.contains(QStringLiteral("rade/scanThisBand"))) {
+      store.beginGroup(QStringLiteral("rade"));
+      const bool used = !store.childKeys().isEmpty();
+      store.endGroup();
+      store.setValue(QStringLiteral("rade/scanThisBand"), !used);
+    }
+  }
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 4, 0, 0);
   layout->setSpacing(6);
@@ -177,11 +209,12 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   variant_->setObjectName(QStringLiteral("radeVariant"));
   variant_->setFont(uiFont());
   variant_->setFocusPolicy(Qt::NoFocus);
-  variant_->addItem(radeV1Name(), radeV1Name());
   variant_->addItem(radeV2Name(), radeV2Name());
+  variant_->addItem(radeV1Name(), radeV1Name());
   variant_->setToolTip(QStringLiteral(
-      "V1 is the calling-frequency mode. V2 is experimental, will not talk to V1, "
-      "and may change after a retrain. Switching does not key. START is never sent."));
+      "V2 is the current FreeDV mode, used by FreeDV 3.0. V1 is the older mode, for stations still "
+      "on FreeDV 2. They do not talk to each other. Switching moves the dial to that mode's calling "
+      "frequency and does not key. START is never sent."));
   variant_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   variant_->setFixedWidth(220);
 
@@ -227,10 +260,11 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   scan_->setCheckable(true);
   scan_->setFocusPolicy(Qt::NoFocus);
   scan_->setToolTip(QStringLiteral(
-      "Scan the FreeDV Reporter calling dials, 160 m through 10 m, for RADE activity. Each dial "
+      "Scan the FreeDV Reporter calling dials for RADE activity. Each dial "
       "is held for the Dwell time. When a station syncs, Stay on sync stops the scan there; with it "
       "off STD listens while the signal is in sync and then moves on. Click again to stop, or to "
-      "start again from the next dial. Right-click picks the bands to scan, one or several. Dials "
+      "start again from the next dial. Right-click picks the bands: This band follows the dial, or "
+      "check one or several. Dials "
       "you add with Extra are scanned too, after that band's reporter dials. "
       "Clicking a band button, TX, or changing mode also stops it. "
       "Scanning only moves the dial over TCI. It does not key. START is never sent."));
@@ -298,8 +332,9 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   heard_->setObjectName(QStringLiteral("radeHeard"));
   heard_->setFont(uiFont());
   heard_->setToolTip(QStringLiteral(
-      "The callsign in the last end-of-over that decoded, with the UTC time. FreeDV stations "
-      "send it when they un-key. This does not key. START is never sent."));
+      "The last callsign that decoded, with the UTC time. On V2 the station sends it all through "
+      "the over, so it shows after about 5 to 10 seconds. On V1 it comes once, when they un-key. "
+      "This does not key. START is never sent."));
   heardClock_ = new QLabel(QStringLiteral("—"), this);
   heardClock_->setObjectName(QStringLiteral("radeHeardClock"));
   heardClock_->setFont(uiFont());
@@ -311,11 +346,14 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   offset_ = new QLabel(QStringLiteral("Offset  —"), this);
   offset_->setObjectName(QStringLiteral("radeOffset"));
   offset_->setFont(uiFont());
+  offset_->setMinimumWidth(offset_->fontMetrics().horizontalAdvance(QStringLiteral("Offset  Tune down ▼")) + 8);
   offset_->setToolTip(QStringLiteral(
       "How far the station you are receiving is from where it should be, in Hz, the same "
       "Freq offset the FreeDV app shows. Plus means it is above, minus below. RADE tracks only "
       "about 50 Hz either way, so keep it small: if every station reads the same offset, your "
-      "own radio is off by that much in the other direction. This does not key. "
+      "own radio is off by that much in the other direction. On V2, Tune up or Tune down means a "
+      "station is there but too far off to lock on to: turn the dial that way until Sync. "
+      "This does not key. "
       "START is never sent."));
   autoRx_ = new QCheckBox(QStringLiteral("Auto RX"), this);
   autoRx_->setObjectName(QStringLiteral("radeAutoRx"));
@@ -449,7 +487,7 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   reporterScope_->addItem(QStringLiteral("This band"), QStringLiteral("band"));
   reporterScope_->setToolTip(QStringLiteral(
       "All lists every station. This band keeps only the band the dial is on. "
-      "A transmitting row is red, in bold. A receiving row gets a soft green tint for about 10 seconds. "
+      "A transmitting station moves to the top, in red and bold. A receiving row gets a soft green tint for about 10 seconds. "
       "This does not key. START is never sent."));
   requestQsy_ = new QPushButton(QStringLiteral("Request QSY"), reporter);
   requestQsy_->setObjectName(QStringLiteral("radeRequestQsy"));
@@ -537,9 +575,9 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   reporterTable_->verticalHeader()->setVisible(false);
   reporterTable_->setMinimumHeight(140);
   reporterTable_->setToolTip(QStringLiteral(
-      "Stations on FreeDV Reporter. A transmitting row is red, in bold. "
+      "Stations on FreeDV Reporter. A transmitting station moves to the top, in red and bold. "
       "A receiving row gets a soft green tint for about 10 seconds. "
-      "Double-click tunes to that dial and sets DIGL on 160, 80, and 40. "
+      "Double-click tunes to that dial and sets the sideband: DIGU for V2, and DIGL on 160, 80, and 40 for V1. "
       "Right-click mutes QSY requests from that station. This does not key. START is never sent."));
   reporterTable_->setStyleSheet(QStringLiteral(
       "QTableWidget#radeReporterTable { background: #0e141c; color: #e8eef4; "
@@ -907,13 +945,19 @@ void RadeScreen::setLinkReady(bool ready) {
   link_->setText(ready ? QStringLiteral("Linked") : QStringLiteral("Not linked"));
 }
 
-void RadeScreen::setSync(bool on, float snrDb, float offsetHz) {
+void RadeScreen::setSync(bool on, float snrDb, float offsetHz, int mistune) {
   if (sync_)
     sync_->setText(on ? QStringLiteral("Sync  yes") : QStringLiteral("Sync  idle"));
   if (auto* lamp = findChild<RadeSyncLamp*>(QStringLiteral("radeSyncLamp")))
     lamp->setSynced(on);
+  const bool hint = !on && mistune != 0;
+  if (offset_ && offset_->property("tuneHint").toBool() != hint) {
+    offset_->setProperty("tuneHint", hint);
+    offset_->setStyleSheet(hint ? QStringLiteral("QLabel#radeOffset { color: #ffb347; font-weight: 700; }") : QString());
+  }
   if (offset_)
-    offset_->setText(on ? QStringLiteral("Offset  %1%2 Hz")
+    offset_->setText(hint ? (mistune > 0 ? QStringLiteral("Offset  Tune up ▲") : QStringLiteral("Offset  Tune down ▼"))
+                     : on ? QStringLiteral("Offset  %1%2 Hz")
                               .arg(offsetHz >= 0.0f ? QStringLiteral("+") : QString())
                               .arg(QString::number(double(offsetHz), 'f', 0))
                         : QStringLiteral("Offset  —"));
@@ -963,7 +1007,15 @@ void RadeScreen::setScanning(bool on) {
   refreshScanLabel();
 }
 
+bool RadeScreen::scanThisBand() const {
+  return QSettings().value(QStringLiteral("rade/scanThisBand"), false).toBool();
+}
+
 QStringList RadeScreen::scanBands() const {
+  if (scanThisBand()) {
+    const QString here = ModeProfile::radeScanBandForHz(reporterDialHz_);
+    return {here.isEmpty() ? QStringLiteral("none") : here};
+  }
   const QStringList all = ModeProfile::radeScanBands();
   QStringList chosen;
   for (const QString& band : QSettings().value(QStringLiteral("rade/scanBands")).toStringList())
@@ -977,7 +1029,9 @@ void RadeScreen::refreshScanLabel() {
     return;
   const QStringList bands = scanBands();
   QString which;
-  if (bands.size() == 1)
+  if (bands.size() == 1 && bands.first() == QLatin1String("none"))
+    which = QStringLiteral(" this band");
+  else if (bands.size() == 1)
     which = QStringLiteral(" %1 m").arg(bands.first());
   else if (!bands.isEmpty())
     which = QStringLiteral(" %1 bands").arg(bands.size());
@@ -988,10 +1042,18 @@ void RadeScreen::showScanBandMenu() {
   // Check boxes in the menu, so it stays open while bands are picked.
   QMenu menu(this);
   const QStringList all = ModeProfile::radeScanBands();
-  QStringList chosen = scanBands();
+  QStringList chosen;
+  for (const QString& band : QSettings().value(QStringLiteral("rade/scanBands")).toStringList())
+    if (all.contains(band))
+      chosen << band;
   if (chosen.isEmpty())
     chosen = all;
   QList<QCheckBox*> boxes;
+  const QString here = ModeProfile::radeScanBandForHz(reporterDialHz_);
+  auto* thisBox = new QCheckBox(
+      here.isEmpty() ? QStringLiteral("This band") : QStringLiteral("This band (%1 m)").arg(here), &menu);
+  thisBox->setObjectName(QStringLiteral("radeScanThisBand"));
+  thisBox->setChecked(scanThisBand());
   auto* allBox = new QCheckBox(QStringLiteral("All bands"), &menu);
   auto addBox = [&menu](QCheckBox* box) {
     box->setFont(uiFont());
@@ -1000,8 +1062,9 @@ void RadeScreen::showScanBandMenu() {
     action->setDefaultWidget(box);
     menu.addAction(action);
   };
-  addBox(allBox);
+  addBox(thisBox);
   menu.addSeparator();
+  addBox(allBox);
   for (const QString& band : all) {
     auto* box = new QCheckBox(QStringLiteral("%1 m").arg(band), &menu);
     box->setProperty("band", band);
@@ -1010,6 +1073,19 @@ void RadeScreen::showScanBandMenu() {
     addBox(box);
   }
   allBox->setChecked(chosen.size() == all.size());
+  // The picks below stay as they are while Scan follows the band.
+  auto showPicks = [&boxes, allBox](bool on) {
+    allBox->setEnabled(on);
+    for (QCheckBox* box : boxes)
+      box->setEnabled(on);
+  };
+  showPicks(!thisBox->isChecked());
+  connect(thisBox, &QCheckBox::toggled, &menu, [this, showPicks](bool on) {
+    QSettings().setValue(QStringLiteral("rade/scanThisBand"), on);
+    showPicks(!on);
+    refreshScanLabel();
+    emit scanBandsChanged();
+  });
   auto save = [this, &boxes, allBox] {
     QStringList picked;
     for (QCheckBox* box : boxes)
@@ -1173,24 +1249,24 @@ void RadeScreen::showReporter(const QVector<FreeDvReporter::Station>& rows) {
   reporterTable_->setRowCount(rows.size());
   for (int i = 0; i < rows.size(); ++i) {
     const FreeDvReporter::Station& row = rows.at(i);
-    auto* station = new QTableWidgetItem(row.station);
+    auto* station = new RadeCell(row.station);
     station->setData(Qt::UserRole, row.sid);
     station->setData(kRoleRxAt, row.rxAtMs);
-    station->setData(kRoleTx, row.transmitting);
-    auto* grid = new QTableWidgetItem(row.grid);
+    auto* grid = new RadeCell(row.grid);
     auto* freq = new RadeFreqItem;
     freq->setData(Qt::UserRole, row.freqHz);
     freq->setText(row.freqHz > 0 ? QString::number(double(row.freqHz) / 1000.0, 'f', 1) : QString());
     freq->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    auto* mode = new QTableWidgetItem(row.mode);
+    auto* mode = new RadeCell(row.mode);
     auto* snr = new RadeSnrItem;
     snr->setData(Qt::UserRole, row.snrKnown ? row.snr : -999);
     snr->setText(row.snrKnown ? QString::number(row.snr) : QStringLiteral("—"));
     snr->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    auto* message = new QTableWidgetItem(row.message);
+    auto* message = new RadeCell(row.message);
     QTableWidgetItem* cells[] = {station, grid, freq, mode, snr, message};
     for (int col = 0; col < 6; ++col) {
       cells[col]->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+      cells[col]->setData(kRoleTx, row.transmitting);
       cells[col]->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
       reporterTable_->setItem(i, col, cells[col]);
     }
@@ -1209,6 +1285,7 @@ void RadeScreen::setReporterDial(qint64 hz) {
     return;
   reporterDialHz_ = hz;
   applyReporterFilter();
+  refreshScanLabel();
 }
 
 void RadeScreen::refreshReporterColors() {

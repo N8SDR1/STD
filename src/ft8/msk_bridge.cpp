@@ -172,9 +172,9 @@ double DecoderMsk::dot_product_da_da(double* a, double* b, int count, int beg) {
 
 // Mix by f0 Hz, one complex rotation per sample.
 void DecoderMsk::tweak1(double complex* ca, int jz, double f0, double complex* cb) {
-  double complex w = 1.0 + 1.0 * I;
+  double complex w = 1.0 + 1.0 * _Complex_I;
   const double dphi = twopi * f0 / DEC_SAMPLE_RATE;
-  const double complex step = cos(dphi) + sin(dphi) * I;
+  const double complex step = cos(dphi) + sin(dphi) * _Complex_I;
   for (int i = 0; i < jz; ++i) {
     w = w * step;
     cb[i] = w * ca[i];

@@ -574,8 +574,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
               // A band click by the operator takes over from Scan.
               if (radeScanOn_ && !radeScanTuning_)
                 stopRadeScan(QStringLiteral("Scan stopped: a band was chosen."));
-              // FT8 and FT4 stay DIGU. RADE follows FreeDV Reporter:
-              // DIGL on 160, 80, and 40, DIGU on the rest.
+              // FT8, FT4, and RADE V2 stay DIGU. RADE V1 is DIGL on 160,
+              // 80, and 40, DIGU on the rest.
               qsyDial(hz);
             });
   }
@@ -4691,15 +4691,20 @@ void MainWindow::buildMenus() {
     const char* objectName;
     const char* tip;
   } radeRows[] = {
-      {"RADE V1", "modeRadeV1",
-       "RADE V1 digital voice. Band buttons use the FreeDV Reporter dials. "
-       "20 m starts at 14.236, DIGU, then 14.240. SSTV calling is 14.230. 160, 80, and 40 use DIGL. "
+      {"RADE V2", "modeRadeV2",
+       "RADE V2 digital voice, the current FreeDV mode, used by FreeDV 3.0. About 860 Hz, DIGU on "
+       "every band. Band buttons use the FreeDV 3.0 dials. 20 m starts at 14.236, then 14.240. "
+       "Your callsign goes out all through the over. It does not talk to V1. "
        "Click a band again to cycle its dials. Extra stores another dial for this mode and band. "
        "Mic and speaker are the Speech devices. "
        "The RADE screen is not the Hell tape and not the FT8 sequence. "
        "This does not key and does not send START."},
-      {"RADE V2 (experimental)", "modeRadeV2",
-       "RADE V2 is experimental. It does not talk to V1 and may change. About 860 Hz. "
+      {"RADE V1", "modeRadeV1",
+       "RADE V1 digital voice, the older mode, for stations still on FreeDV 2. FreeDV 3.0 does not have it. "
+       "Band buttons use the FreeDV 2 dials. "
+       "20 m starts at 14.236, DIGU, then 14.240. SSTV calling is 14.230. 160, 80, and 40 use DIGL. "
+       "Click a band again to cycle its dials. Extra stores another dial for this mode and band. "
+       "Mic and speaker are the Speech devices. "
        "The RADE screen is not the Hell tape and not the FT8 sequence. "
        "This does not key and does not send START."}};
   for (const auto& row : radeRows) {
@@ -5281,11 +5286,12 @@ void MainWindow::activateDigitalMode(const QString& modeName) {
   else if (radeHere)
     setTxStatus(radeV2(modeName)
                     ? QStringLiteral(
-                          "RADE V2 experimental. It does not talk to V1. "
-                          "20 m and above stay DIGU. 160 m, 80 m, and 40 m stay DIGL. "
+                          "RADE V2, the FreeDV 3.0 mode. DIGU on every band. "
+                          "20 m starts at 14.236, 40 m at 7.174, and 80 m at 3.640. "
+                          "Click the band again to cycle. Extra stores another dial. "
                           "Mic and speaker stay the Speech devices. This does not key. START was not sent.")
                     : QStringLiteral(
-                          "RADE V1. Band buttons use the FreeDV Reporter dials. "
+                          "RADE V1, the older mode, for FreeDV 2 stations. Band buttons use its dials. "
                           "20 m starts at 14.236, DIGU, then 14.240. SSTV calling is 14.230. "
                           "40 m starts at 7.177 and 80 m at 3.643, both DIGL. "
                           "15 m is 21.313, DIGU. Click the band again to cycle. Extra stores another dial. "
@@ -5487,53 +5493,60 @@ void MainWindow::showGuide() {
        "as noise, so the signals arrive weak and smeared. In Lyra the mode should be DIGU. RX gain on the "
        "bottom bar changes the meter and the waterfall; it does not make FT8 decode more."},
       {"RADE",
-       "Mode, RADE V1 is HF digital voice. RADE V2 is experimental and does not talk to V1. "
+       "RADE is HF digital voice from the FreeDV project. Mode, RADE V2 is the current one, used by "
+       "FreeDV 3.0. RADE V1 is the older one, for stations still on FreeDV 2; FreeDV 3.0 no longer has it. "
+       "The two do not talk to each other, so both stations must pick the same one. "
        "The RADE screen replaces the FT8 sequence and the Hell tape. Show columns places "
        "Audio, Status, and Waveform side by side. Show rows stacks them, and a narrow window "
        "wraps the status row and the audio row. The choice is remembered. BPF is the tick box after Waveform; it is the V2 modem band-pass and is "
-       "greyed out on V1, which sends without one, as FreeDV does. The end-of-over carries your "
-       "callsign from Options, User, coded the way the FreeDV app codes it, so FreeDV stations and "
-       "FreeDV Reporter show your call. TX fills a quarter-second buffer first so the modem frames go "
-       "out without gaps. The band buttons set the sideband over TCI: DIGL on 160, 80, and 40 m, "
-       "DIGU on 30 m and up, the FreeDV convention. The waterfall cursor goes to 1500 Hz, where the "
+       "greyed out on V1, which sends without one, as FreeDV does. Your callsign "
+       "from Options, User goes out coded the way the FreeDV app codes it, so FreeDV stations and "
+       "FreeDV Reporter show your call. V2 sends it over and over while you talk, about every 4.5 seconds, "
+       "or 9 for a call longer than 8 characters. V1 sends it once, in the end-of-over. TX fills a quarter-second buffer first so the modem frames go "
+       "out without gaps. The band buttons set the sideband over TCI. V2 is DIGU on every band. "
+       "V1 is DIGL on 160, 80, and 40 m and DIGU on the rest, the FreeDV convention. The waterfall cursor goes to 1500 Hz, where the "
        "modem sits. Analog passthrough is the separate voice mix. STD does not set the radio filter. "
        "The top bar shows the radio dial in every mode, including JS8. The border is green while receiving, red while transmitting, and gray when the radio is not connected. DIGU or DIGL is in that box. The digits are centered. The box does not tune and does not key. "
        "Under the band chips the row is Mic, a short Gain, the speech-level bar, a short Drive, Mic NR, Speaker, Volume, BW expand, "
        "then Analog. Mic NR is RNNoise noise suppression on your microphone and BW expand fills in "
        "the band above 8 kHz on decoded speech, both on by default as in the FreeDV app. "
-       "Drive 0 is silent and 100 is the FreeDV app's level; set it so ALC barely moves. The "
+       "Drive 0 is silent, 50 is the FreeDV app's level at 0 dB TX attenuation, and 100 is 6 dB more; set it so ALC barely moves. The "
        "microphone is levelled before the encoder, as FreeDV does, so speak normally. "
        "The bar after Gain shows those speech peaks from 0 to 1. The mark is half scale, where the FreeDV manual says the level should average, and the top of the bar is clipping. Gain, before the bar, runs from -10 to 30 dB before the leveler. Options, Speech has no microphone gain, and 0 leaves the microphone as Windows set it. The RX bar is the decoder input in dBFS and reads CLIP at full scale. Auto RX lowers that input when it clips. Sync has a lamp. SNR is a whole number with a live bar from -10 to 40 dB. The trace beside SNR is still the last 3 minutes, from -10 to 35 dB. The clock beside Heard is how long since the last decode. "
-       "Heard shows the callsign from the other station's end-of-over. The callsign is sent only once, in the end-of-over when that station stops talking, so Heard stays blank during an over and fills in as they unkey. A callsign read this way goes to FreeDV Reporter with the SNR from while the signal was in sync; while in sync with no callsign yet, STD reports an empty call, as the FreeDV app does. Offset shows how far the station you receive is from where it should be, in Hz, as the FreeDV app shows it: plus is above, minus below, and RADE tracks only about 50 Hz either way. Volume is the Speech playback "
+       "Heard shows the other station's callsign. On V2 it fills in after about 5 to 10 seconds and repeats all through the over. On V1 it is sent only once, in the end-of-over when that station stops talking, so Heard stays blank until they unkey. A callsign read this way goes to FreeDV Reporter with the SNR from while the signal was in sync; while in sync with no callsign yet, STD reports an empty call, as the FreeDV app does. Offset shows how far the station you receive is from where it should be, in Hz, as the FreeDV app shows it: plus is above, minus below, and RADE tracks only about 50 Hz either way on V1 and about 30 Hz on V2. On V2, Tune up or Tune down in that place means a station is there but too far off to lock on to: turn the dial that way until Sync. Volume is the Speech playback "
        "level, from 0 to 100. Analog off plays decoded speech only and stays silent until sync. "
        "RX and TX sit on the Waveform row. RX and TX work like the radio's switch: RX is green while receiving, TX shows ON AIR while transmitting, and clicking RX (or TX again) ends the over with the end-of-over and your callsign, with RX amber for that moment. Halt is not shown in RADE, because it would drop without your callsign. "
-       "Scan, after RX and TX, steps the FreeDV Reporter calling dials from 160 m to 10 m and listens for RADE on each. Dwell sets how long each dial is held, 5 to 30 seconds. With Stay on sync on, Scan stops on the first dial where a station syncs; with it off, Scan stays while the station is in sync and moves on a few seconds after it drops. Click Scan again to stop, or to start from the next dial. Right-click Scan to pick the bands: All bands, or any of 160, 80, 60, 40, 20, 17, 15, 12, and 10 m; the chip then reads Scan 40 m or Scan 3 bands. Dials you add with Extra for a band are scanned too, after that band's reporter dials. A band click, TX, or a mode change stops it. Scan only moves the dial. "
+       "Scan, after RX and TX, steps the FreeDV Reporter calling dials from 160 m to 10 m and listens for RADE on each. Dwell sets how long each dial is held, 5 to 30 seconds. With Stay on sync on, Scan stops on the first dial where a station syncs; with it off, Scan stays while the station is in sync and moves on a few seconds after it drops. Click Scan again to stop, or to start from the next dial. Right-click Scan to pick the bands: This band follows the dial, so the button reads Scan 20 m on 20 and scans only that band; or uncheck it and pick All bands or any of 160, 80, 60, 40, 20, 17, 15, 12, and 10 m; the chip then reads Scan 40 m or Scan 3 bands. Dials you add with Extra for a band are scanned too, after that band's reporter dials. A band click, TX, or a mode change stops it. Scan only moves the dial. "
        "The transmit dock stays closed in RADE. Identity stays in "
        "Options, User. The band buttons use the FreeDV Reporter list. 20 m starts at 14.236 and also "
        "has 14.240, both DIGU. Those are digital voice. SSTV calling is 14.230 and digital SSTV is 14.233. "
-       "40 m starts at 7.177, DIGL, and also 7.197, 7.045, and 7.1815. "
-       "80 m starts at 3.643, DIGL. 15 m is 21.313, DIGU. 17 m is 18.118. 12 m is 24.933. "
+       "V2 on 40 m starts at 7.174 and also has 7.194; 80 m starts at 3.640 and also has 3.622, 3.690, 3.694, "
+       "and 3.800; 160 m is 1.867, all DIGU. These are the FreeDV 3.0 dials, 3 kHz below the V1 ones, "
+       "because V2 is upper sideband. "
+       "V1 on 40 m starts at 7.177, DIGL, and also 7.197, 7.045, and 7.1815. "
+       "V1 on 80 m starts at 3.643, DIGL. 15 m is 21.313, DIGU. 17 m is 18.118. 12 m is 24.933. "
        "10 m starts at 28.330 and also 28.720. 60 m (the 5.3 chip, after 3.5) is 5.3685 and 5.4035, DIGU. "
-       "160 m is 1.870, DIGL. 80 m also has 3.625, 3.693, "
+       "V1 on 160 m is 1.870, DIGL, and on 80 m also has 3.625, 3.693, "
        "3.697, 3.803, and the 3.640 net. Click the same band button to cycle those dials. "
        "Type a dial in Extra and press Enter to keep it for this mode and band. Right-click Extra "
        "lists those extras: double-click one to edit it, Delete removes it, Add adds one, and Clear "
        "all empties the list. 30 m and 6 m have no reporter dial. librade and FARGAN are linked. "
        "The mic is 16 kHz, decoded speech plays at 48 kHz, and the modem is 8 kHz. TX uses the "
        "Speech microphone and trx with tci. FreeDV Reporter, under Options → Network Configuration, "
-       "is Off until you choose On; then while RADE is the mode it shows your call, locator, dial, "
+       "is Off until you choose On; then while RADE is the mode it shows your call, locator, dial, sideband, "
        "and TX on qso.freedv.org and reports each RADE station you hear. "
        "The reporter list is on this screen. Filter keeps rows whose station, grid, mode, or message "
        "contains the text, and the Filter caption stays while the cursor is in the box. All lists every "
-       "station. This band keeps the dial's band. A transmitting row is red, in bold, and a receiving "
-       "row is a soft green tint for about 10 seconds, so there is no TX column. Double-click a row to "
+       "station. This band keeps the dial's band. A transmitting station moves to the top, in red and bold, and a receiving "
+       "row is a soft green tint for about 10 seconds, so there is no TX column. SNR is a dash until that station receives something, and goes back to a dash when it changes frequency; Mode stays. Double-click a row to "
        "tune there. Request QSY asks the selected station to move to this dial. Ignore requests drops "
        "inbound QSY requests. Log contact writes the selected row. Saved messages keeps up to 15 reporter "
        "messages. TX limit stops a transmit at 3 minutes. The waterfall shows sync, SNR, the RX level, and CLIP. "
        "Connect still sends AUDIO_START for receiver 0. A useful passband is "
        "about 750 to 2250 Hz, with radio NR off. START is never sent."},
       {"FT8, FT4, and FT2",
-       "Mode → FT8, FT4, or FT2. All three are DIGU on every band. The band buttons use the WSJT-X "
+       "Mode → FT8, FT4, or FT2. All three are DIGU on every band. In FT8, a weak message that looks like "
+       "noise passing for a decode is left out, unless the station was heard before in this session. The band buttons use the WSJT-X "
        "dials, and FT2 uses the MSHV dials. Choosing a mode or a band sends vfo:0,0,<Hz> and "
        "modulation:0,digu. Region Auto reads the callsign. N8SDR/VE uses VE, and the call is left as "
        "typed. Region 1, 2, or 3 overrides that. 40 m FT4 is 7.0475 MHz in every region. 80 m FT4 is "

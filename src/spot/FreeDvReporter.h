@@ -31,8 +31,12 @@ QByteArray freedvReporterEvent(const QString& name, const QByteArray& jsonPayloa
 // "RADEV1" or "RADEV2", the mode names FreeDV Reporter shows.
 QString freedvReporterModeName(bool v2);
 
-// qsy_request payload: dest_sid, frequency, message.
-QByteArray freedvReporterQsyPayload(const QString& sid, qint64 hz, const QString& message);
+// freq_change payload: freq and sideband, "USB", "LSB", or "" when unknown.
+QByteArray freedvReporterFreqPayload(qint64 hz, const QString& sideband);
+
+// qsy_request payload: dest_sid, frequency, message, sideband.
+QByteArray freedvReporterQsyPayload(const QString& sid, qint64 hz, const QString& message,
+                                    const QString& sideband = QString());
 
 class FreeDvReporter : public QObject {
   Q_OBJECT
@@ -47,7 +51,8 @@ public:
   bool active() const { return wantOn_; }
   bool connected() const { return ready_; }
 
-  void setFrequency(qint64 hz);
+  // sideband is "USB", "LSB", or "" when not known.
+  void setFrequency(qint64 hz, const QString& sideband);
   void setTransmit(const QString& mode, bool tx);
   // The free-text line in the Message column, such as "Rick, Ohio, IC-7300".
   void setMessage(const QString& text);
@@ -102,6 +107,7 @@ private:
   QString call_;
   QString grid_;
   qint64 freqHz_ = 0;
+  QString sideband_;
   QString mode_ = QStringLiteral("RADEV1");
   bool tx_ = false;
   QString message_;

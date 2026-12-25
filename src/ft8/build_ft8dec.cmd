@@ -31,7 +31,9 @@ echo MOC decoderms_ft8.h
 if errorlevel 1 exit /b 1
 
 echo COMPILE decoderpom
-"%GPP%" %FLAGS% %INC% -o "%OBJ%\decoderpom.o" "%MSHV%\src\HvDecoderMs\decoderpom.cpp"
+python "%STD%\src\ft8\patch_standard_call.py" "%MSHV%\src\HvDecoderMs\decoderpom.cpp" "%OBJ%\decoderpom_std.cpp"
+if errorlevel 1 exit /b 1
+"%GPP%" %FLAGS% %INC% -o "%OBJ%\decoderpom.o" "%OBJ%\decoderpom_std.cpp"
 if errorlevel 1 exit /b 1
 echo COMPILE genpom
 "%GPP%" %FLAGS% %INC% -o "%OBJ%\genpom.o" "%MSHV%\src\HvMsPlayer\libsound\genpom.cpp"
@@ -43,7 +45,9 @@ echo COMPILE gen_ft8
 "%GPP%" %FLAGS% %INC% -o "%OBJ%\gen_ft8.o" "%MSHV%\src\HvMsPlayer\libsound\HvGenFt8\gen_ft8.cpp"
 if errorlevel 1 exit /b 1
 echo COMPILE decoderft8
-"%GPP%" %FLAGS% -include "%STD%\src\ft8\decoderms_ft8.h" %INC% -o "%OBJ%\decoderft8.o" "%MSHV%\src\HvDecoderMs\decoderft8.cpp"
+python "%STD%\src\ft8\patch_false_decode.py" "%MSHV%\src\HvDecoderMs\decoderft8.cpp" "%OBJ%\decoderft8_std.cpp"
+if errorlevel 1 exit /b 1
+"%GPP%" %FLAGS% -include "%STD%\src\ft8\decoderms_ft8.h" %INC% -o "%OBJ%\decoderft8.o" "%OBJ%\decoderft8_std.cpp"
 if errorlevel 1 exit /b 1
 echo COMPILE decoderft8var
 "%GPP%" %FLAGS% -include "%STD%\src\ft8\decoderms_ft8.h" %INC% -o "%OBJ%\decoderft8var.o" "%MSHV%\src\HvDecoderMs\decoderft8var.cpp"

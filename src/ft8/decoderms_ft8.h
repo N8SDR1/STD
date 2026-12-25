@@ -15,6 +15,7 @@
 #include "HvMsPlayer/libsound/HvGenFt4/gen_ft4.h"
 #include "HvMsPlayer/libsound/HvGenFt2/gen_ft2.h"
 // FT8 only: gen_sfox.h is not part of this decoder.
+#include <QSet>
 #include <QObject> //2.53
 #include <QStringList>
 
@@ -358,7 +359,43 @@ private:
     void ft8sdvar(double s8_[79][8],double srr,int *itone,QString msgd,QString &msg37,bool &lft8sd,bool lcq);
     void subtractft8var(int *itone,double f0,double dt);
     
-    uint8_t isFalseDecode(QString msg,int xsnr,double qual,int nharderror);   
+    uint8_t isFalseDecode(QString msg,int nsnr,double qual,int nharderror,int sync,int ap);
+    // STD: the calls heard this session, for patch_false_decode.py. The sender
+    // is the second word, or the last call in a CQ.
+    QSet<QString> std_heard;
+    static QString senderOf(const QString &msg)
+    {
+        const QStringList w = msg.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const auto call = [](const QString &s) {
+            bool digit = false, letter = false;
+            for (const QChar c : s)
+            {
+                if (c.isDigit()) digit = true;
+                else if (c.isLetter()) letter = true;
+                else if (c != QLatin1Char('/')) return false;
+            }
+            return digit && letter && s.size() >= 3 && s != QLatin1String("RR73");
+        };
+        if (w.size() < 2) return QString();
+        if (w.at(0) != QLatin1String("CQ")) return call(w.at(1)) ? w.at(1) : QString();
+        // CQ CALL GRID, CQ DX CALL GRID, or CQ CALL.
+        for (int i = 1; i < w.size() && i < 3; ++i)
+            if (call(w.at(i))) return w.at(i);
+        return QString();
+    }
+    bool knownSender(const QString &msg) const
+    {
+        const QString s = senderOf(msg);
+        return !s.isEmpty() && std_heard.contains(s);
+    }
+    void noteSender(const QString &msg)
+    {
+        const QString s = senderOf(msg);
+        if (s.isEmpty()) return;
+        if (std_heard.size() > 4000) std_heard.clear();
+        std_heard.insert(s);
+    }
+    uint8_t isFalseDecodeVar(QString msg,int nsnr,double qual,int nharderror);   
     int nindex;
     QString msgincall[MAXINC_PerDec+5];//(174)
     double xdtincall[MAXINC_PerDec+5];//(174)

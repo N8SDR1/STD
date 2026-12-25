@@ -72,6 +72,8 @@ public:
   QList<QPair<int, qint64>> radeScanDials(const QStringList& meters = QStringList(), bool extras = true) const;
   // The bands Scan can use, in order.
   static QStringList radeScanBands();
+  // The Scan band hz is on, as meters ("20"). Empty when Scan has no dials there.
+  static QString radeScanBandForHz(qint64 hz);
   // Moves to that band and dial and emits tuneRequested, as a band click does.
   void selectDial(int band, qint64 hz);
   // The band chip that is lit, and the band chip for a band in metres
@@ -84,7 +86,7 @@ public:
   // Band index for a RADE dial, or -1 when it is outside every HF band.
   static int radeBandForHz(qint64 hz);
   // DIGL on 160, 80, and 40. DIGU everywhere else, including 60 m.
-  static QString radeSidebandForHz(qint64 hz);
+  static QString radeSidebandForHz(qint64 hz, bool v2 = false);
   // Lights the band chip for hz so the sideband follows. Does not emit
   // tuneRequested and does not move the dial by itself.
   bool followRadeDial(qint64 hz);

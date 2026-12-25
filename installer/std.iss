@@ -6,12 +6,12 @@
 ; resources/std.ico, used for Setup, the Start Menu, and the desktop shortcut.
 ;
 ; Build:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\std.iss
-; Output: dist\STD-Setup-0.1.27.exe
+; Output: dist\STD-Setup-0.1.28.exe
 ;
 ; Keep AppVersion in sync with CMake project(VERSION) / STD_VERSION.
 
 #define AppName      "STD"
-#define AppVersion   "0.1.27"
+#define AppVersion   "0.1.28"
 #define AppPublisher "Rick Langford (N8SDR)"
 #define AppURL       "https://github.com/N8SDR1/STD"
 #define AppExe       "std.exe"
@@ -64,6 +64,11 @@ Source: "{#BuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 Source: "{#IcoFile}"; DestDir: "{app}"; Flags: ignoreversion
 ; whisper.cpp is linked into std.exe for speech to text; its MIT notice ships with it.
 Source: "..\resources\licenses\whisper.cpp-LICENSE"; DestDir: "{app}\licenses"; Flags: ignoreversion
+; RADE: librade.dll and std_rade.dll hold rade_c, Opus, RNNoise, and FreeDV's callsign text code.
+Source: "..\resources\licenses\rade_c-LICENSE"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\resources\licenses\opus-COPYING"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\resources\licenses\rnnoise-COPYING"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\resources\licenses\freedv-rade_text-LICENSE"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\STD"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\std.ico"; Comment: "STD — Shift, Tone, Decode"

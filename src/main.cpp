@@ -125,6 +125,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDialog>
+#include <QHeaderView>
 #include <QTableWidget>
 #include <QTime>
 #include <QTimeZone>
@@ -1050,9 +1051,9 @@ int shellReady(MainWindow& window) {
       keyboardTextMode(QStringLiteral("JT65A")) || keyboardTextMode(QStringLiteral("Q65A")) ||
       keyboardTextMode(QStringLiteral("CW")) ||
       keyboardTextMode(QStringLiteral("RADE V1")) ||
-      keyboardTextMode(QStringLiteral("RADE V2 (experimental)")))
+      keyboardTextMode(QStringLiteral("RADE V2")))
     return fail("keyboard text mode list is wrong");
-  if (!radeMode(QStringLiteral("RADE V1")) || !radeV2(QStringLiteral("RADE V2 (experimental)")) ||
+  if (!radeMode(QStringLiteral("RADE V1")) || !radeV2(QStringLiteral("RADE V2")) || !radeV2(QStringLiteral("RADE V2 (experimental)")) ||
       radeV2(QStringLiteral("RADE V1")) || radeMode(QStringLiteral("FT8")) ||
       sequencedFamily(QStringLiteral("RADE V1")) || hellFamily(QStringLiteral("RADE V1")))
     return fail("RADE mode list is wrong");
@@ -1064,7 +1065,7 @@ int shellReady(MainWindow& window) {
     auto* radeProfile = window.findChild<ModeProfile*>();
     if (!v1 || !v2 || !ft8Back || !screen || !radeProfile ||
         !v1->toolTip().contains(QLatin1String("START")) ||
-        !v2->toolTip().contains(QLatin1String("experimental")) ||
+        !v2->toolTip().contains(QLatin1String("FreeDV 3.0")) ||
         [screen] {
           // Text boxes other than those inside a spin box.
           QList<QLineEdit*> edits;
@@ -1082,10 +1083,12 @@ int shellReady(MainWindow& window) {
       // reporter message and the station filter.
       return fail("RADE screen is missing");
     {
-      const QString loop = window.radeTxLoopback();
-      if (!loop.isEmpty()) {
-        qWarning("RADE TX loopback: %s", qPrintable(loop));
-        return fail("RADE TX through STD's output path did not decode");
+      for (const bool waveV2 : {true, false}) {
+        const QString loop = window.radeTxLoopback(waveV2);
+        if (!loop.isEmpty()) {
+          qWarning("RADE %s TX loopback: %s", waveV2 ? "V2" : "V1", qPrintable(loop));
+          return fail("RADE TX through STD's output path did not decode");
+        }
       }
     }
     if (radeCodecSelfTest() != 0)
@@ -1254,6 +1257,28 @@ int shellReady(MainWindow& window) {
       reporter.ingestPacket(freedvReporterEvent(QStringLiteral("connection_successful"), QByteArray()));
       if (reporter.stations().size() != 1 || reporter.stations().at(0).freqHz != 14236000)
         return fail("FreeDV Reporter dropped the stations sent before connection_successful");
+      // On a frequency change the server sends an empty receive report. It
+      // must not blank the station's mode or show its 0 as an SNR.
+      auto report = [&reporter](const char* event, QJsonObject body) {
+        body.insert(QStringLiteral("sid"), QStringLiteral("s1"));
+        reporter.ingestPacket(
+            freedvReporterEvent(QLatin1String(event), QJsonDocument(body).toJson(QJsonDocument::Compact)));
+      };
+      report("tx_report", {{QStringLiteral("callsign"), QStringLiteral("ONE")},
+                           {QStringLiteral("mode"), QStringLiteral("RADEV2")},
+                           {QStringLiteral("transmitting"), false}});
+      // In sync with no callsign yet: a real reading.
+      report("rx_report", {{QStringLiteral("callsign"), QString()},
+                           {QStringLiteral("mode"), QStringLiteral("RADEV2")},
+                           {QStringLiteral("snr"), 0}});
+      const bool readZero = reporter.stations().at(0).snrKnown && reporter.stations().at(0).rxAtMs > 0;
+      report("rx_report", {{QStringLiteral("callsign"), QString()},
+                           {QStringLiteral("mode"), QString()},
+                           {QStringLiteral("snr"), 0},
+                           {QStringLiteral("receiver_callsign"), QStringLiteral("ONE")}});
+      if (!readZero || reporter.stations().at(0).mode != QLatin1String("RADEV2") ||
+          reporter.stations().at(0).snrKnown || reporter.stations().at(0).rxAtMs != 0)
+        return fail("a FreeDV Reporter frequency change blanked the station's mode or left a false SNR");
       qint64 askedHz = 0;
       QObject::connect(&reporter, &FreeDvReporter::qsyAsked, &reporter,
                        [&askedHz](const QString&, qint64 hz, const QString&) { askedHz = hz; });
@@ -1369,6 +1394,43 @@ int shellReady(MainWindow& window) {
             oldColor == QColor(QStringLiteral("#1e4036")) || oldColor == QColor(QStringLiteral("#8a2632")) ||
             !table->item(txRow, 0)->font().bold() || table->item(rxRow, 0)->font().bold())
           return fail("RADE reporter row colors are wrong");
+        // A V2 station on the air, as FreeDV Reporter sends it, is on top
+        // for every column and both directions.
+        FreeDvReporter feed;
+        feed.ingestPacket(QByteArrayLiteral(
+            "42[\"bulk_update\",["
+            "[\"new_connection\",{\"sid\":\"1\",\"callsign\":\"AA1AA\",\"grid_square\":\"AA00\"}],"
+            "[\"freq_change\",{\"sid\":\"1\",\"freq\":1867000,\"sideband\":\"USB\"}],"
+            "[\"new_connection\",{\"sid\":\"2\",\"callsign\":\"MM5MM\",\"grid_square\":\"MM55\"}],"
+            "[\"freq_change\",{\"sid\":\"2\",\"freq\":14236000,\"sideband\":\"USB\"}],"
+            "[\"new_connection\",{\"sid\":\"3\",\"callsign\":\"ZZ9ZZ\",\"grid_square\":\"ZZ99\"}],"
+            "[\"freq_change\",{\"sid\":\"3\",\"freq\":28330000,\"sideband\":\"USB\"}]]]"));
+        feed.ingestPacket(QByteArrayLiteral(
+            "42[\"tx_report\",{\"sid\":\"2\",\"callsign\":\"MM5MM\",\"mode\":\"RADEV2\",\"transmitting\":true}]"));
+        page->showReporter(feed.stations());
+        const int sortColumn = table->horizontalHeader()->sortIndicatorSection();
+        const Qt::SortOrder sortOrder = table->horizontalHeader()->sortIndicatorOrder();
+        for (int col = 0; col < table->columnCount(); ++col) {
+          for (const Qt::SortOrder order : {Qt::AscendingOrder, Qt::DescendingOrder}) {
+            table->horizontalHeader()->setSortIndicator(col, order);
+            page->showReporter(feed.stations());
+            if (rowOf(QStringLiteral("MM5MM")) != 0 ||
+                table->item(0, 0)->background().color() != QColor(QStringLiteral("#8a2632")) ||
+                table->item(0, 3)->text() != QLatin1String("RADEV2"))
+              return fail("RADE V2 station on the air is not at the top");
+            if (col == 0 && rowOf(QStringLiteral("AA1AA")) != (order == Qt::AscendingOrder ? 1 : 2))
+              return fail("RADE reporter list does not sort under the station on the air");
+          }
+        }
+        // It drops back into place when the over ends.
+        table->horizontalHeader()->setSortIndicator(0, Qt::AscendingOrder);
+        feed.ingestPacket(QByteArrayLiteral(
+            "42[\"tx_report\",{\"sid\":\"2\",\"callsign\":\"MM5MM\",\"mode\":\"RADEV2\",\"transmitting\":false}]"));
+        page->showReporter(feed.stations());
+        if (rowOf(QStringLiteral("MM5MM")) != 1)
+          return fail("RADE reporter station did not leave the top");
+        table->horizontalHeader()->setSortIndicator(sortColumn, sortOrder);
+        page->showReporter(colored);
         QSettings scopeStore;
         const bool hadScope = scopeStore.contains(QStringLiteral("rade/reporterScope"));
         const QVariant previousScope = scopeStore.value(QStringLiteral("rade/reporterScope"));
@@ -1415,6 +1477,7 @@ int shellReady(MainWindow& window) {
       if (page->savedMessageCount() != 15)
         return fail("RADE saved messages did not stop at 15");
       if (ModeProfile::radeSidebandForHz(7177000) != QLatin1String("DIGL") ||
+          ModeProfile::radeSidebandForHz(7174000, true) != QLatin1String("DIGU") ||
           ModeProfile::radeSidebandForHz(14236000) != QLatin1String("DIGU") ||
           ModeProfile::radeSidebandForHz(5368500) != QLatin1String("DIGU") ||
           ModeProfile::radeSidebandForHz(10136000) != QLatin1String("DIGU"))
@@ -1512,6 +1575,60 @@ int shellReady(MainWindow& window) {
       if (all.size() != 20 || !only40ok || two.size() != 6 || two.first().second != 7177000 ||
           ModeProfile::radeScanBands().size() != 9 || !scan->toolTip().contains(QLatin1String("Right-click")))
         return fail("RADE Scan band choice is wrong");
+      {
+        // This band follows the dial and leaves the picked bands alone.
+        auto* page = window.findChild<RadeScreen*>(QStringLiteral("radeScreen"));
+        QSettings store;
+        const QString thisKey = QStringLiteral("rade/scanThisBand");
+        const QString picksKey = QStringLiteral("rade/scanBands");
+        const bool hadThis = store.contains(thisKey);
+        const bool hadPicks = store.contains(picksKey);
+        const QVariant oldThis = store.value(thisKey);
+        const QVariant oldPicks = store.value(picksKey);
+        store.setValue(thisKey, false);
+        store.setValue(picksKey, QStringList{QStringLiteral("40")});
+        page->setReporterDial(14236000);
+        page->setScanning(false);
+        const bool picked = scan->text() == QLatin1String("Scan 40 m");
+        // Through the real menu: check This band, look at the picks, close.
+        bool menuOk = false;
+        QTimer::singleShot(0, &window, [&menuOk] {
+          auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+          if (!menu)
+            return;
+          auto* box = menu->findChild<QCheckBox*>(QStringLiteral("radeScanThisBand"));
+          if (box && !box->isChecked() && box->text() == QLatin1String("This band (20 m)")) {
+            box->setChecked(true);
+            menuOk = true;
+            for (auto* other : menu->findChildren<QCheckBox*>())
+              if (other != box && other->isEnabled())
+                menuOk = false;
+          }
+          menu->close();
+        });
+        QMetaObject::invokeMethod(scan, "customContextMenuRequested", Q_ARG(QPoint, QPoint(1, 1)));
+        const bool on20 = scan->text() == QLatin1String("Scan 20 m") &&
+                          radeProfile->radeScanDials(page->scanBands(), false).size() == 2;
+        page->setReporterDial(7174000);
+        const bool on40 = scan->text() == QLatin1String("Scan 40 m");
+        page->setReporterDial(5403500);
+        const bool on60 = scan->text() == QLatin1String("Scan 60 m");
+        page->setReporterDial(10130000);
+        const bool on30 = radeProfile->radeScanDials(page->scanBands()).isEmpty();
+        const bool kept = store.value(picksKey).toStringList() == QStringList{QStringLiteral("40")};
+        if (hadThis)
+          store.setValue(thisKey, oldThis);
+        else
+          store.remove(thisKey);
+        if (hadPicks)
+          store.setValue(picksKey, oldPicks);
+        else
+          store.remove(picksKey);
+        page->setReporterDial(0);
+        page->setScanning(false);
+        if (!picked || !menuOk || !on20 || !on40 || !on60 || !on30 || !kept)
+          return fail("RADE Scan does not follow the band");
+      }
     }
     auto* radeBar = window.findChild<QWidget*>(QStringLiteral("mshvProfile"));
     if (!radeBar || radeBar->isHidden())
@@ -1646,9 +1763,69 @@ int shellReady(MainWindow& window) {
     if (originalBand)
       originalBand->click();
     v2->trigger();
-    if (!screen->isVisible() || variant->currentText() != QLatin1String("RADE V2 (experimental)") ||
-        !bpf->isChecked() || radeProfile->digitalMode() != QLatin1String("RADE V2 (experimental)"))
+    if (!screen->isVisible() || variant->currentText() != QLatin1String("RADE V2") ||
+        !bpf->isChecked() || radeProfile->digitalMode() != QLatin1String("RADE V2"))
       return fail("RADE V2 screen is wrong");
+    {
+      // V2 is upper sideband everywhere, on the FreeDV 3.0 dials, and Scan
+      // follows them.
+      auto* original = originalBand;
+      const auto lands = [&](QPushButton* band, qint64 hz) {
+        for (QPushButton* other : {band14, band7})
+          if (other != band) {
+            other->click();
+            break;
+          }
+        band->click();
+        return radeProfile->dialHz() == hz && radeProfile->sideband() == QLatin1String("DIGU") &&
+               band->toolTip().contains(QString::number(hz)) && !band->toolTip().contains(QLatin1String("DIGL"));
+      };
+      if (!lands(band7, 7174000) || !lands(band80, 3640000) || !lands(band14, 14236000))
+        return fail("RADE V2 dials or sideband are wrong");
+      QList<qint64> scan;
+      for (const auto& dial : radeProfile->radeScanDials({}, false))
+        scan << dial.second;
+      const QList<qint64> freedv3 = {1867000,  3622000,  3640000,  3690000,  3694000,  3800000,  5368500,  5403500, 7174000,
+                                     7194000,  14236000, 14240000, 18118000, 21313000, 24933000, 28330000, 28720000};
+      std::sort(scan.begin(), scan.end());
+      if (scan != freedv3)
+        return fail("RADE V2 Scan does not match the FreeDV 3.0 dials");
+      if (original)
+        original->click();
+      {
+        // Extra dials saved under the old V2 name move to the new one, and
+        // the DIGL ones move down 3 kHz with the band's own dials.
+        QSettings store;
+        store.setValue(QStringLiteral("profile/extra/RADE V2 (experimental)/7"), QStringList{QStringLiteral("7180000")});
+        store.setValue(QStringLiteral("profile/extra/RADE V2 (experimental)/14"), QStringList{QStringLiteral("14111000")});
+        store.remove(QStringLiteral("profile/extra/RADE V2/7"));
+        store.remove(QStringLiteral("profile/extra/RADE V2/14"));
+        store.sync();
+        ModeProfile probe;
+        QSettings after;
+        if (after.value(QStringLiteral("profile/extra/RADE V2/7")).toStringList() != QStringList{QStringLiteral("7177000")} ||
+            after.value(QStringLiteral("profile/extra/RADE V2/14")).toStringList() != QStringList{QStringLiteral("14111000")} ||
+            after.contains(QStringLiteral("profile/extra/RADE V2 (experimental)/7")))
+          return fail("RADE V2 Extra dials did not move to the new name");
+      }
+      // The tuning hint shows out of sync and goes away in sync.
+      auto* radeView = window.findChild<RadeScreen*>(QStringLiteral("radeScreen"));
+      auto* offsetLabel = window.findChild<QLabel*>(QStringLiteral("radeOffset"));
+      if (!radeView || !offsetLabel)
+        return fail("RADE offset label is missing");
+      radeView->setSync(false, 0.0f, 0.0f, 1);
+      const QString up = offsetLabel->text();
+      if (const QString shot = qEnvironmentVariable("STD_RADE_SHOT"); !shot.isEmpty())
+        window.grab().save(shot);
+      radeView->setSync(false, 0.0f, 0.0f, -1);
+      const QString down = offsetLabel->text();
+      radeView->setSync(true, 5.0f, 12.0f, 1);
+      const QString inSync = offsetLabel->text();
+      radeView->setSync(false, 0.0f);
+      if (!up.contains(QLatin1String("Tune up")) || !down.contains(QLatin1String("Tune down")) ||
+          !inSync.contains(QLatin1String("+12 Hz")) || offsetLabel->text().contains(QLatin1String("Tune")))
+        return fail("RADE tuning hint is wrong");
+    }
     ft8Back->trigger();
     auto* buttonRow = window.findChild<QWidget*>(QStringLiteral("txButtonRow"));
     if (radeProfile->digitalMode() != QLatin1String("FT8") || screen->isVisible() || rx->isHidden() ||
@@ -4915,10 +5092,10 @@ int shellReady(MainWindow& window) {
         freedvReporterConnectPacket(QString(), QStringLiteral("EM79"), QStringLiteral("STD 1"), false).mid(2)).object();
     if (view.value(QStringLiteral("role")).toString() != QLatin1String("view") || view.contains(QStringLiteral("callsign")))
       return fail("FreeDV Reporter reported without a callsign");
-    const QByteArray freq = freedvReporterEvent(
-        QStringLiteral("freq_change"),
-        QJsonDocument(QJsonObject{{QStringLiteral("freq"), QJsonValue(qint64(14236000))}}).toJson(QJsonDocument::Compact));
-    if (freq != QByteArray("42[\"freq_change\",{\"freq\":14236000}]") ||
+    const QByteArray freq = freedvReporterEvent(QStringLiteral("freq_change"),
+                                                freedvReporterFreqPayload(14236000, QStringLiteral("USB")));
+    if (freq != QByteArray("42[\"freq_change\",{\"freq\":14236000,\"sideband\":\"USB\"}]") ||
+        freedvReporterModeName(true) != QLatin1String("RADEV2") ||
         freedvReporterEvent(QStringLiteral("hide_self")) != QByteArray("42[\"hide_self\"]") ||
         freedvReporterModeName(false) != QLatin1String("RADEV1"))
       return fail("FreeDV Reporter event is wrong");

@@ -53,6 +53,7 @@ bool RadeLink::load() {
   snr_ = reinterpret_cast<SnrFn>(GetProcAddress(mod, "std_rade_snr"));
   micPeak_ = reinterpret_cast<SnrFn>(GetProcAddress(mod, "std_rade_mic_peak"));
   foff_ = reinterpret_cast<SnrFn>(GetProcAddress(mod, "std_rade_freq_offset"));
+  mistune_ = reinterpret_cast<SyncFn>(GetProcAddress(mod, "std_rade_mistune"));
   selftest_ = reinterpret_cast<TestFn>(GetProcAddress(mod, "std_rade_selftest"));
   errorFn_ = reinterpret_cast<ErrFn>(GetProcAddress(mod, "std_rade_error"));
   call_ = reinterpret_cast<CallFn>(GetProcAddress(mod, "std_rade_set_callsign"));
@@ -152,6 +153,10 @@ int RadeLink::heard(QString* call) {
 
 float RadeLink::freqOffset() {
   return opened_ && foff_ ? foff_() : 0.0f;
+}
+
+int RadeLink::mistune() {
+  return opened_ && mistune_ ? mistune_() : 0;
 }
 
 float RadeLink::snr() {

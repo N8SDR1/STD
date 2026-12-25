@@ -7,7 +7,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(STD
-  VERSION 0.1.27
+  VERSION 0.1.28
   DESCRIPTION "STD — Shift, Tone, Decode"
   LANGUAGES CXX)
 
@@ -163,7 +163,8 @@ qt_add_executable(std
   # librade + Opus FARGAN are the cdecl shim std_rade.dll, built by
   # scripts/build_rade_shim.sh. The only source is
   # https://github.com/freedv/rade_c at
-  # 79e3374f1cebd8bbccf037243c7f6d83b1ebac14 (the pin FreeDV uses, 2026-11-30), with
+  # v2.0.0, 9d7a950dd6139d3a054a57a98aa19fae52471f6c, with the callsign text code
+  # of https://github.com/freedv/freedv-backend v2.0.0 in src/rade/freedv, and
   # RNNoise from https://github.com/freedv/rnnoise at
   # 8b12912d0e4a4503ca7d83fd1111f00f7e8298e8 (scripts/build_rnnoise.sh).
   # The weight objects are not compiled into this MSVC target.
@@ -278,6 +279,8 @@ if(WIN32)
       "${CMAKE_SOURCE_DIR}/src/ft8/decoderms_jt65.h"
       "${CMAKE_SOURCE_DIR}/src/ft8/jt65_bridge.cpp"
       "${CMAKE_SOURCE_DIR}/src/ft8/patch_unpack_text.py"
+      "${CMAKE_SOURCE_DIR}/src/ft8/patch_standard_call.py"
+      "${CMAKE_SOURCE_DIR}/src/ft8/patch_false_decode.py"
       "${CMAKE_SOURCE_DIR}/src/ft8/qt6_compat.h"
       "${CMAKE_SOURCE_DIR}/src/ft8/patch_qt_import.py"
       "${CMAKE_SOURCE_DIR}/src/ft8/patch_moc_undef.py"
@@ -315,6 +318,11 @@ if(WIN32)
     DEPENDS
       "${CMAKE_SOURCE_DIR}/src/rade/std_rade_shim.c"
       "${CMAKE_SOURCE_DIR}/src/rade/std_rade_hra.h"
+      "${CMAKE_SOURCE_DIR}/src/rade/freedv/rade_text.cpp"
+      "${CMAKE_SOURCE_DIR}/src/rade/freedv/rade_text.h"
+      "${CMAKE_SOURCE_DIR}/src/rade/freedv/rade_text_host.h"
+      "${CMAKE_SOURCE_DIR}/src/rade/freedv/ldpc_code.h"
+      "${CMAKE_SOURCE_DIR}/src/rade/freedv/HRA_56_56.h"
       "${CMAKE_SOURCE_DIR}/scripts/build_rade_shim.sh"
       "${CMAKE_SOURCE_DIR}/scripts/build_rnnoise.sh"
       "${CMAKE_SOURCE_DIR}/scripts/rade_shim_check.c"

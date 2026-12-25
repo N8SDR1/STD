@@ -3,8 +3,9 @@
 //
 // RADE voice. librade modulates 8 kHz real SSB. FARGAN speaks at 16 kHz and
 // the bandwidth expander turns that into 48 kHz for the speaker.
-// The microphone and speaker are the Speech devices. End-of-over bits
-// carry the Options -> User callsign the way FreeDV sends it.
+// The microphone and speaker are the Speech devices. The Options -> User
+// callsign goes out the way FreeDV sends it: in the end-of-over on V1, all
+// through the over on V2.
 
 #include "MainWindow.h"
 
@@ -106,7 +107,13 @@ void MainWindow::updateFreedvReporter(bool now) {
             [this](const QString& station, qint64 hz, const QString& note) { onFreedvQsy(station, hz, note); });
   }
   if (on) {
-    freedvReporter_->setFrequency(liveDialHz_);
+    // The sideband the radio says it is on, or the one STD asked for.
+    const QString side = radioSide_.isEmpty() ? profile_->sideband() : radioSide_;
+    freedvReporter_->setFrequency(liveDialHz_, side.endsWith(QLatin1Char('U')) || side == QLatin1String("USB")
+                                                   ? QStringLiteral("USB")
+                                               : side.endsWith(QLatin1Char('L')) || side == QLatin1String("LSB")
+                                                   ? QStringLiteral("LSB")
+                                                   : QString());
     freedvReporter_->setTransmit(freedvReporterModeName(radeV2(profile_->digitalMode())), txRade_);
     freedvReporter_->setMessage(QSettings().value(QStringLiteral("dx/freedvReporterMessage")).toString());
   }
@@ -121,17 +128,18 @@ QString scanDialText(qint64 hz) {
 
 }  // namespace
 
-QString MainWindow::radeTxLoopback() {
+QString MainWindow::radeTxLoopback(bool v2) {
   if (!rade_.load())
     return QStringLiteral("librade did not load");
-  if (!rade_.open(false, false))
+  if (!rade_.open(v2, false))
     return QStringLiteral("rade_open failed");
   rade_.setCallsign(QStringLiteral("N8SDR"));
   rade_.setOptions(true, true);
   // A voiced buzz with a slow envelope, 6 s, fed 20 ms at a time as the
   // microphone does, while the radio takes 20 ms of 48 kHz each tick.
   constexpr int kTick = 320;
-  constexpr int kTicks = 300;
+  // V2 needs one whole round of the callsign, about 5 s after sync.
+  const int kTicks = v2 ? 500 : 300;
   std::vector<float> out;
   radeModem_.clear();
   radeRead_ = 0;
@@ -183,7 +191,7 @@ QString MainWindow::radeTxLoopback() {
   const double rms = out.empty() ? 0.0 : std::sqrt(energy / double(out.size()));
   // Decode it the way pushRadeRx does, from a fresh receiver.
   rade_.close();
-  if (!rade_.open(false, false))
+  if (!rade_.open(v2, false))
     return QStringLiteral("rade_open failed for RX");
   RateConvert conv;
   int synced = 0;
@@ -218,7 +226,7 @@ QString MainWindow::radeTxLoopback() {
     return QStringLiteral("receiver did not sync on STD's TX audio (%1)").arg(levels);
   if (heard != QLatin1String("N8SDR"))
     return QStringLiteral("callsign did not read back, got '%1' (%2)").arg(heard, levels);
-  qInfo("RADE TX loopback ok: %s, sync %d of %d blocks", qPrintable(levels), synced,
+  qInfo("RADE %s TX loopback ok: %s, sync %d of %d blocks", v2 ? "V2" : "V1", qPrintable(levels), synced,
         int(out.size() / 960));
   return QString();
 }
@@ -338,6 +346,8 @@ void MainWindow::startRadeScan() {
   if (dials.isEmpty()) {
     if (screen)
       screen->setScanning(false);
+    setTxStatus(QStringLiteral("RADE has no calling dials on this band. Right-click Scan to pick other bands. "
+                               "This does not key. START was not sent."));
     return;
   }
   // Start on the dial after the one the radio is on, so a stopped scan
@@ -377,8 +387,10 @@ void MainWindow::radeScanTune() {
   auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen"));
   // Read every step, so a band picked mid-scan is used on the next dial.
   const auto dials = profile_->radeScanDials(screen ? screen->scanBands() : QStringList());
-  if (dials.isEmpty())
+  if (dials.isEmpty()) {
+    stopRadeScan(QStringLiteral("Scan stopped: RADE has no calling dials on this band."));
     return;
+  }
   radeScanIndex_ = ((radeScanIndex_ % int(dials.size())) + int(dials.size())) % int(dials.size());
   const auto& dial = dials.at(radeScanIndex_);
   radeScanTuning_ = true;
@@ -679,7 +691,8 @@ void MainWindow::fillRadeTx(float* dst, int frames, int rate) {
     rate = 48000;
   const double step = 8000.0 / double(rate);
   radeTxKernel_.build(8000, rate);
-  // Drive 100 is the FreeDV app's level: the modem's nominal amplitude of 1.
+  // Drive 100 is the modem's nominal amplitude of 1. The FreeDV app sends that
+  // at half of full scale (RADE_INT16_SCALE), so its 0 dB is Drive 50 here.
   const float scale = float(radeDrivePercent(this)) / 100.0f;
   // OFDM cannot take a gap inside a frame. librade hands over 120 ms at a
   // time, so play nothing until 240 ms is queued, and start over cleanly
@@ -814,7 +827,7 @@ void MainWindow::pushRadeRx(const float* samples, int count, int rate) {
   if (now - radeMeterMs_ > 100) {
     radeMeterMs_ = now;
     if (auto* screen = findChild<RadeScreen*>(QStringLiteral("radeScreen"))) {
-      screen->setSync(sync, rade_.snr(), rade_.freqOffset());
+      screen->setSync(sync, rade_.snr(), rade_.freqOffset(), rade_.mistune());
       screen->setRxLevel(radeRxShownDb_, radeRxShownClip_, int(std::lround(radeRxAutoDb_)));
     }
     if (waterfall_) {
@@ -823,7 +836,9 @@ void MainWindow::pushRadeRx(const float* samples, int count, int rate) {
                      .arg(qRound(rade_.snr()))
                      .arg(qRound(radeRxShownDb_))
                      .arg(radeRxShownClip_ ? QStringLiteral("   CLIP") : QString())
-               : QStringLiteral("RADE   idle");
+               : rade_.mistune() > 0 ? QStringLiteral("RADE   Tune up")
+               : rade_.mistune() < 0 ? QStringLiteral("RADE   Tune down")
+                                     : QStringLiteral("RADE   idle");
       waterfall_->setRadeReadout(chip);
     }
   }

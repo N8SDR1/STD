@@ -92,7 +92,7 @@ public:
   void primeGraphics();
   // Self-test: RADE TX through STD's own 48 kHz output path, decoded back.
   // Empty when it syncs and reads the callsign; otherwise what failed.
-  QString radeTxLoopback();
+  QString radeTxLoopback(bool v2 = false);
 
 protected:
   void showEvent(QShowEvent* event) override;
