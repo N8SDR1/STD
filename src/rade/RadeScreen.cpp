@@ -183,8 +183,8 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   titleFont.setBold(true);
   title->setFont(titleFont);
   title->setToolTip(QStringLiteral(
-      "HF digital voice through analog SSB. V1 is the on-air mode. "
-      "V2 is experimental and does not talk to V1. Hover a control for the detail. "
+      "HF digital voice through analog SSB. V2 is the current mode, used by FreeDV 3.0. "
+      "V1 is the older mode, for stations still on FreeDV 2. They do not talk to each other. Hover a control for the detail. "
       "This screen does not key. START is never sent."));
   layoutPick_ = new QPushButton(QStringLiteral("Show rows"), this);
   layoutPick_->setObjectName(QStringLiteral("radeLayoutPick"));
@@ -710,7 +710,7 @@ RadeScreen::RadeScreen(QWidget* parent) : QWidget(parent) {
   link_->setObjectName(QStringLiteral("radeLink"));
   link_->setToolTip(QStringLiteral(
       "librade, FARGAN, RNNoise and the bandwidth expander. "
-      "freedv/rade_c 79e3374f1cebd8bbccf037243c7f6d83b1ebac14. "
+      "freedv/rade_c v2.0.0, 9d7a950dd6139d3a054a57a98aa19fae52471f6c. "
       "Speech plays at 48 kHz. The modem is 8 kHz. "
       "Connect sends AUDIO_START:0. TX uses trx with tci. START is never sent."));
   link_->setFont(uiFont());

@@ -5475,6 +5475,7 @@ void MainWindow::showGuide() {
        "Help → About STD names the version and the GPL version 3 license. MSHV supplies the FT8, "
        "FT4, and FT2 decoder and the contest messages. Fldigi supplies the Feld Hell tape, the .mdf "
        "macros, the RTTY mark and space tones, BPSK varicode, Olivia, Contestia, MFSK, DominoEX, Thor, and WEFAX-576. "
+       "RADE is the FreeDV project's rade_c library, and the RADE station map is Natural Earth data, public domain. "
        "TCIdigi was read for a TCI keyboard over audio. "
        "STD does not include that tree. Lyra is the TCI client this socket follows, and CW stays in "
        "Lyra. The same About box has the PayPal button. The line on it is STD: Help keep the "

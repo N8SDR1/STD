@@ -925,8 +925,8 @@ void ModeProfile::setDigitalMode(const QString& mode) {
         "continues on the following periods. Changing mode clears both panes. "
         "START is never sent.");
     label->setText(radeMode(mode_) ? QStringLiteral(
-                                         "RADE uses its own screen. V1 is the on-air waveform. "
-                                         "V2 is experimental and does not talk to V1. "
+                                         "RADE uses its own screen. V1 is the older mode, for FreeDV 2 stations. "
+                                         "V2 is the mode FreeDV 3.0 uses. It does not talk to V1. "
                                          "Mic and speaker are the Speech devices. "
                                          "This does not key. START is never sent.")
                     : sstvMode(mode_) ? QStringLiteral(
